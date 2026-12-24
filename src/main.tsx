@@ -1,6 +1,6 @@
 import { render, type ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { AlertCircle, Check, Download, Eye, FilePlus2, LoaderCircle, LogOut, PencilLine, RefreshCw, Sheet, SlidersHorizontal, X } from 'lucide-preact'
+import { AlertCircle, Check, Download, Eye, FilePlus2, LoaderCircle, LogOut, PencilLine, RefreshCw, ScanSearch, Sheet, SlidersHorizontal, X } from 'lucide-preact'
 import * as demo from './demo.ts'
 import { Editor } from './editor.tsx'
 import { Preview } from './preview.tsx'
@@ -9,10 +9,10 @@ import { browserMeasure, layout } from './layout.ts'
 import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
 import {
   authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
-  restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, type Connection, type Session,
+  restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Connection, type Session,
 } from './google.ts'
-import { ApiError, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
-import { defaultSources, optionalColumn, sourceGroups, validateSources, type Sources } from './sources.ts'
+import { ApiError, detectSources, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
+import { defaultSources, optionalColumn, sourceGroups, suggestSources, validateSources, type Sources } from './sources.ts'
 import '@fontsource-variable/inter'
 import './style.css'
 
@@ -48,11 +48,15 @@ function Dialog({ children, close }: { children: ComponentChildren, close?: () =
   </dialog>
 }
 
-function SourceFields({ sources, change }: { sources: Sources, change: (next: Sources) => void }) {
+function SourceFields({ sources, found, change }: {
+  sources: Sources, found?: Partial<Sources>, change: (key: keyof Sources, value: string) => void
+}) {
   function field(key: keyof Sources, label: string, required = true, column = false) {
-    return <input class="control" required={required} aria-label={label} autoComplete="off" spellcheck={false}
+    const detected = found?.[key] === sources[key]
+    return <input class={detected ? 'control detected' : 'control'} required={required}
+      aria-label={label} title={detected ? 'Automatisch erkannt' : undefined} autoComplete="off" spellcheck={false}
       placeholder={column ? '–' : 'Blattname'} value={sources[key]}
-      onInput={e => change({ ...sources, [key]: column ? e.currentTarget.value.toUpperCase() : e.currentTarget.value })}/>
+      onInput={e => change(key, column ? e.currentTarget.value.toUpperCase() : e.currentTarget.value)}/>
   }
   return <div class="sources">
     <div class="source-heading"><span>Datenbereich</span><span>Tabellenblatt</span></div>
@@ -78,7 +82,9 @@ function App() {
   const [dialog, setDialog] = useState<'setup' | 'connect' | 'disconnect' | null>(null)
   const [link, setLink] = useState('')
   const [sources, setSources] = useState(defaultSources)
-  const [saved, setSaved] = useState(false)
+  const [stored, setStored] = useState<Sources>()
+  const [scan, setScan] = useState<{ session: Session, found: Partial<Sources> }>()
+  const edits = useRef<Partial<Sources>>({})
   const [loginError, setLoginError] = useState('')
   const [connectError, setConnectError] = useState('')
   const [pending, setPending] = useState<FileResult>()
@@ -88,6 +94,8 @@ function App() {
   const errorBox = useRef<HTMLDivElement>(null)
   const measure = useMemo(browserMeasure, [])
   const book = connection?.book
+  const saved = stored === sources
+  const scanFirst = !book && !stored && !scan
   const invoice: Invoice = {
     ...draft, number: book?.next ?? 389, sender: book?.sender ?? demo.sender, demo: !book,
   }
@@ -135,10 +143,12 @@ function App() {
 
   function prefill(useSaved = true) {
     if (!config) return
-    const previous = useSaved ? loadSources() : undefined
+    const previous = useSaved && !connection ? loadSources() : undefined
     setLink(previous?.link ?? config.spreadsheetId ?? '')
-    setSources(previous?.sources ?? configuredSources(config))
-    setSaved(!!previous)
+    setSources(book?.sources ?? previous?.sources ?? configuredSources(config))
+    setStored(previous?.sources)
+    setScan(undefined)
+    edits.current = {}
     setConnectError('')
   }
 
@@ -163,10 +173,34 @@ function App() {
       if (!id) throw new Error('Bitte den Tabellenlink oder die ID eintragen.')
       setConnectError('')
       saveSources(id, sources)
-      setSaved(true)
+      setStored(sources)
     } catch (e) {
       setConnectError(e instanceof Error && !(e instanceof DOMException)
         ? e.message : 'Der Browser konnte die gespeicherten Datenquellen nicht ändern.')
+    }
+  }
+
+  async function recognize() {
+    if (!config) return
+    setConnectError('')
+    try {
+      const read = async (session: Session) => ({
+        session, found: await detectSources(session.id, session.token, sources, edits.current),
+      })
+      const session = connection ? await sessionFor(connection) : scan?.session
+      // The native dialog would otherwise sit above Google's file picker.
+      const active = session && session.expires > Date.now()
+      if (!active) setDialog(null)
+      const result = active ? await read(session) : await withSheet(config, link, read)
+      if (!result) return
+      setScan(result)
+      if (!connection) setLink(`https://docs.google.com/spreadsheets/d/${result.session.id}/edit`)
+      setSources(suggestSources(sources, result.found, edits.current, !book && !stored))
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setScan(undefined)
+      setConnectError(handleError(e))
+    } finally {
+      setDialog('connect')
     }
   }
 
@@ -186,15 +220,21 @@ function App() {
         const session = await sessionFor(connection)
         await refresh(await readWorkbook(session.id, session.token, mapping), session)
         remember(session, mapping)
+        setScan(undefined)
         setDialog(null)
         return
       }
       setDialog(null)
-      const selected = await connectSheet(config, link, mapping)
+      const session = scan?.session
+      const selected = session && session.expires > Date.now()
+        ? { session, book: await readWorkbook(session.id, session.token, mapping) }
+        : await connectSheet(config, link, mapping)
       if (!selected) return setDialog('connect')
       await openSheet(selected)
       remember(selected.session, selected.book.sources)
+      setScan(undefined)
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setScan(undefined)
       setConnectError(handleError(e))
       setDialog('connect')
     }
@@ -291,7 +331,7 @@ function App() {
           <Sheet size={18}/><span>{connection.book.title}</span>
         </a>
         <button title="Datenquellen" class="edit-sources" disabled={busy || !!pending} onClick={() => {
-          setSources(connection.book.sources)
+          prefill()
           setDialog('connect')
         }}><SlidersHorizontal size={17}/><span>Datenquellen</span></button>
         <button title="Tabelle neu laden" disabled={busy || !!pending} onClick={() => run(async () => {
@@ -334,20 +374,38 @@ function App() {
       </section>
       <Preview pages={plan.pages} image={connection?.logo} />
     </main>
-    {dialog === 'connect' && <Dialog close={busy ? undefined : () => { setDialog(null); setConnectError(''); setLink('') }}>
+    {dialog === 'connect' && <Dialog close={busy ? undefined : () => { setDialog(null); setScan(undefined); setConnectError(''); setLink('') }}>
       <h2 id="modal-heading">{book ? 'Datenquellen' : 'Google Sheets verbinden'}</h2>
       {loginError ? <>
         <p role="alert">{loginError}</p>
         <button class="primary" onClick={() => location.reload()}>Seite neu laden</button>
-      </> : <form onSubmit={event => { event.preventDefault(); run(connect) }}>
+      </> : <form noValidate={scanFirst} onSubmit={event => { event.preventDefault(); run(scanFirst ? recognize : connect) }}>
         <fieldset disabled={busy}>
           {!book && <label class="link-field">Tabellenlink oder ID <small>Leer lassen für Google Drive</small>
             <input id="sheet-link" class="control" placeholder="https://docs.google.com/spreadsheets/d/…"
               autoComplete="off" spellcheck={false} inputMode="url" value={link}
-              onInput={e => { setLink(e.currentTarget.value); setConnectError(''); setSaved(false) }} />
+              onInput={e => {
+                if (scan || stored) setSources({ ...configuredSources(config!), ...edits.current })
+                setLink(e.currentTarget.value); setConnectError(''); setStored(undefined); setScan(undefined)
+              }} />
           </label>}
-          <p class="source-help">Trage je Bereich den Blattnamen und je Feld den Spaltenbuchstaben ein, z. B. A oder AA. Die Daten beginnen in Zeile 2.</p>
-          <SourceFields sources={sources} change={next => { setSources(next); setConnectError(''); setSaved(false) }}/>
+          <div class="source-tools">
+            <p class="source-help" role="status">{scan
+              ? Object.keys(scan.found).length
+                ? 'Markierte Felder wurden erkannt. Bitte prüfe die Zuordnung und ergänze fehlende Spalten.'
+                : 'Keine passenden Blätter gefunden. Trage die Blattnamen ein und starte die Erkennung erneut.'
+              : scanFirst ? 'Invoicing erkennt Blattnamen und Spalten anhand der Überschriften in Zeile 1.'
+                : 'Du kannst die Spalten aus Zeile 1 erkennen lassen oder die Buchstaben selbst eintragen.'}</p>
+            <button type="button" onClick={() => run(scanFirst ? connect : recognize)}>
+              {scanFirst ? <><PencilLine size={15}/>Manuell verbinden</> : <><ScanSearch size={16}/>Spalten erkennen</>}
+            </button>
+          </div>
+          <SourceFields sources={sources} found={scan?.found} change={(key, value) => {
+            if (value || key === 'customerNumberColumn' || key === 'receiptColumn') edits.current[key] = value
+            else delete edits.current[key]
+            setSources({ ...sources, [key]: value })
+            setConnectError('')
+          }}/>
         </fieldset>
         <div class="source-actions">
           {!book && <div class="source-memory">
@@ -358,8 +416,9 @@ function App() {
           </div>}
           {connectError && <p class="error" role="alert">{connectError}</p>}
           <button class="primary" type="submit" disabled={busy}>
-            {busy ? <LoaderCircle class="spin"/> : <Sheet size={18}/>}
-            {busy ? 'Daten werden geladen …' : book ? 'Datenquellen übernehmen' : link.trim() ? 'Tabelle verbinden' : 'In Google Drive auswählen'}
+            {busy ? <LoaderCircle class="spin"/> : scanFirst ? <ScanSearch size={18}/> : <Sheet size={18}/>}
+            {busy ? 'Daten werden geladen …' : book ? 'Datenquellen übernehmen'
+              : !link.trim() ? 'In Google Drive auswählen' : scanFirst ? 'Spalten erkennen' : 'Tabelle verbinden'}
           </button>
         </div>
       </form>}

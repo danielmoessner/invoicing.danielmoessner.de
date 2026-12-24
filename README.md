@@ -73,7 +73,7 @@ Open [localhost:18084](http://localhost:18084). Stop the demo before starting an
 4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
 5. Run `./deploy.sh app` for local Docker use or follow the deployment steps above for HTTPS.
 
-Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID, set the tab names and column letters for each group, then click **Tabelle verbinden**. You can also leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. A link identifies the file and cannot grant permission by itself.
+Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID and click **Spalten erkennen**, or leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. Review the suggested fields, edit any of them and click **Tabelle verbinden**. **Manuell verbinden** skips detection and uses the form as entered.
 
 If the embedded picker asks you to sign in again after choosing a file, use the link option. It skips the picker entirely for a workbook already approved for this account and app. When Google still needs permission, the picker shows just that file, and Invoicing checks the grant again when the popup returns focus. If a browser blocks the first grant, check the site's [third-party cookie setting in Brave](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing). Keep the spreadsheet private.
 
@@ -81,9 +81,11 @@ Pick an existing customer, specify the dates, and add services with net unit pri
 
 ## Choose data sources
 
-Enter the exact tab name next to each group and the column letter next to each field. Letters such as `A`, `G` and `AA` work. Put headings in row 1 and customer and invoice data in row 2 onward. You can use your own heading text. The column letters determine which data Invoicing reads, so update them if you move a column.
+Detection reads the selected workbook's tab names and then row 1 of matching tabs. It recognizes **Kunden** or **Kontakte** for customers and **Rechnungen** or **Cashflow** for invoices. A standalone `#` means **Kundennummer**. `R#` means **Rechnungsnummer** in whichever column contains it. Matching ignores capitalization, spacing and common separators. See the [German and English synonyms](src/sources.ts).
 
-While connected, use **Datenquellen → Datenquellen übernehmen** to load a different mapping in the same file. The draft stays open. If the selected customer no longer matches, select a customer again. The refresh button and the final check before issuing both use this mapping. Verify the destination below the PDF button.
+Gold outlines mark suggestions. All fields remain editable. If more than one heading matches a field, enter its letter yourself. Custom tab names also work. Enter the exact tab name and run **Spalten erkennen** again. Your manual edits in the open form take priority. Detection makes no writes to the workbook.
+
+While connected, use **Datenquellen → Spalten erkennen** after moving columns. Review the letters and click **Datenquellen übernehmen**. The draft stays open. If the selected customer no longer matches, select a customer again. The refresh button and the final check before issuing use the saved mapping. Verify the destination below the PDF button.
 
 | Group | Column | Default | Local JSON key |
 | --- | --- | --- | --- |

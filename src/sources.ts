@@ -17,14 +17,91 @@ export const sourceGroups = [
 ] as const
 
 type Group = typeof sourceGroups[number]
+type Tab = Group['sheet']
 type Column = Group['fields'][number][0]
-export type Sources = Record<Group['sheet'] | Column, string>
+export type Sources = Record<Tab | Column, string>
 
 export const defaultSources: Sources = {
   customerSheet: 'Kunden', nameColumn: 'A', streetColumn: 'B', zipColumn: 'C',
   cityColumn: 'D', emailColumn: 'E', customerNumberColumn: 'F',
   invoiceSheet: 'Rechnungen', invoiceColumn: 'A', receiptColumn: '',
   settingsSheet: 'Einstellungen', settingsKeyColumn: 'A', settingsValueColumn: 'B',
+}
+
+// Keep aliases scoped to the field. In particular, '#' and 'R#' are distinct.
+const aliases: Record<keyof Sources, string[]> = {
+  customerSheet: ['Kunden', 'Kontakte', 'Kundenliste', 'Customers', 'Contacts'],
+  invoiceSheet: ['Rechnungen', 'Cashflow', 'Rechnungsnummern', 'Invoices', 'Ledger'],
+  settingsSheet: ['Einstellungen', 'Absenderdaten', 'Konfiguration', 'Settings'],
+  nameColumn: ['Name', 'Kundenname', 'Kontaktname', 'Firma', 'Customer name', 'Company name'],
+  streetColumn: ['Straße', 'Str.', 'Straße und Hausnummer', 'Straße Hausnr.', 'Anschrift', 'Adresse', 'Street', 'Address'],
+  zipColumn: ['PLZ', 'Postleitzahl', 'ZIP', 'Zip code', 'Postal code'],
+  cityColumn: ['Ort', 'Stadt', 'Wohnort', 'City', 'Town'],
+  emailColumn: ['E-Mail', 'E-Mail-Adresse', 'Mail', 'Mailadresse', 'Email address'],
+  customerNumberColumn: ['#', 'Kundennummer', 'Kunden-Nr.', 'Kunden-ID', 'Kunden#', 'Kd-Nr.', 'K#', 'Kontakt-ID', 'Customer number', 'Customer ID'],
+  invoiceColumn: ['R#', 'R-Nr.', 'Re-Nr.', 'Rechnungsnummer', 'Rechnungs-Nr.', 'Rechnung Nr.', 'Rechnung #', 'Invoice number', 'Invoice no.', 'Invoice #'],
+  receiptColumn: ['Vorgangs-ID', 'Invoicing-ID', 'Request ID'],
+  settingsKeyColumn: ['Feld', 'Schlüssel', 'Einstellung', 'Key', 'Field'],
+  settingsValueColumn: ['Wert', 'Value'],
+}
+
+function normalized(text: string) {
+  return text.toLowerCase().replaceAll('ß', 'ss').replace(/[\s._\-/]/g, '')
+}
+
+function uniqueMatch(values: string[], names: string[]) {
+  const accepted = new Set(names.map(normalized))
+  const matches = values.flatMap((value, i) => accepted.has(normalized(value)) ? [i] : [])
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function matchTabs(titles: string[], current: Sources, edits: Partial<Sources>) {
+  const tabs: Partial<Record<Tab, string>> = {}
+  for (const { sheet } of sourceGroups) {
+    // Explicit tab names also allow custom names and shared customer/invoice tabs.
+    const named = current[sheet].trim()
+    const exact = titles.find(title => title === named)
+    if (exact) tabs[sheet] = exact
+    else {
+      const index = uniqueMatch(titles, edits[sheet] ? [named] : [named, ...aliases[sheet]])
+      if (index !== undefined) tabs[sheet] = titles[index]
+    }
+  }
+  return tabs
+}
+
+function columnLetter(index: number) {
+  let letter = ''
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26))
+    letter = String.fromCharCode(65 + (n - 1) % 26) + letter
+  return letter
+}
+
+export function matchColumns(tabs: Partial<Record<Tab, string>>, headers: Map<string, string[]>) {
+  const found: Partial<Sources> = { ...tabs }
+  for (const { sheet, fields } of sourceGroups) {
+    const title = tabs[sheet]
+    const row = title && headers.get(title)
+    if (!row) continue
+    for (const [key] of fields) {
+      const index = uniqueMatch(row, aliases[key])
+      if (index !== undefined) found[key] = columnLetter(index)
+    }
+  }
+  return found
+}
+
+export function suggestSources(current: Sources, found: Partial<Sources>, edits: Partial<Sources>, fresh: boolean): Sources {
+  const next = { ...current, ...found }
+  for (const { sheet, fields } of sourceGroups) {
+    // Settings can start immediately with key/value pairs, without headings.
+    if (sheet === 'settingsSheet' || !found[sheet]) continue
+    for (const [key] of fields) {
+      // Avoid guessing a destination or mistaking column F for a customer ID.
+      if (!found[key] && (fresh || found[sheet] !== current[sheet])) next[key] = ''
+    }
+  }
+  return { ...next, ...edits }
 }
 
 export function optionalColumn(key: Column) {

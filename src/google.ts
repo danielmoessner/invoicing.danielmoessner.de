@@ -152,13 +152,18 @@ export function authorize(config: Config) {
 }
 
 export async function connectSheet(config: Config, link = config.spreadsheetId ?? '', input = configuredSources(config)): Promise<Connection | null> {
-  const target = spreadsheetId(link)
   const sources = validateSources(input)
+  return withSheet(config, link, async session => ({
+    session, book: await readWorkbook(session.id, session.token, sources),
+  }))
+}
+
+// Use the same per-file authorization and picker flow for discovery and
+// manual connections. Discovery must work before the mapping is valid.
+export async function withSheet<T extends object>(config: Config, link: string, read: (session: Session) => Promise<T>): Promise<T | null> {
+  const target = spreadsheetId(link)
   const auth = await authorize(config)
-  async function open(id: string) {
-    const book = await readWorkbook(id, auth.token, sources)
-    return { book, session: { ...auth, id } }
-  }
+  const open = (id: string) => read({ ...auth, id })
   // A URL identifies a file but never grants access. A previous Picker
   // selection may have granted drive.file even if its callback was lost.
   async function tryTarget() {
@@ -173,7 +178,7 @@ export async function connectSheet(config: Config, link = config.spreadsheetId ?
   const existing = await tryTarget()
   if (existing) return existing
   await loadPicker()
-  return new Promise<Connection | null>((resolve, reject) => {
+  return new Promise<T | null>((resolve, reject) => {
     const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS)
       .setMimeTypes(mime).setMode(google.picker.DocsViewMode.LIST)
     if (target) view.setFileIds(target)
@@ -205,7 +210,7 @@ export async function connectSheet(config: Config, link = config.spreadsheetId ?
       ? 'Google hat die Freigabe nicht bestätigt. Bitte das Google-Konto und die Cookie-Einstellungen für diese Website prüfen.'
       : 'Keine Rückmeldung von Google. Bitte den Tabellenlink einfügen und erneut verbinden.'
     )), 60000)
-    function finish(result: Connection | Promise<Connection> | Error | null) {
+    function finish(result: T | Promise<T> | Error | null) {
       if (done) return
       done = true
       clearTimeout(timeout)

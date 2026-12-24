@@ -1,6 +1,6 @@
 import { logoUrl } from './logo.ts'
 import type { Customer, Sender } from './invoice.ts'
-import { columnIndex, defaultSources, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
+import { columnIndex, defaultSources, matchColumns, matchTabs, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
 
 type Rows = string[][]
 type LedgerTarget = { sheetId: number, column: number, receiptColumn: number | null }
@@ -123,12 +123,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {
-  const sources = validateSources(input)
-  const query = new URLSearchParams({
-    fields: 'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,effectiveValue(numberValue),effectiveFormat(numberFormat(type)),note))))',
-  })
-  for (const range of sourceRanges(sources)) query.append('ranges', range)
+async function getSpreadsheet(id: string, token: string, fields: string, ranges: string[] = []) {
+  const query = new URLSearchParams({ fields })
+  for (const range of ranges) query.append('ranges', range)
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}?${query}`, {
     headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: AbortSignal.timeout(20000),
   })
@@ -136,7 +133,34 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
     const { error } = await response.json().catch(() => ({}))
     throw new ApiError(response.status, error?.details?.[0]?.reason ?? error?.errors?.[0]?.reason)
   }
-  const book: { properties: { title: string }, sheets: Sheet[] } = await response.json()
+  return response.json()
+}
+
+export async function detectSources(id: string, token: string, current: Sources, edits: Partial<Sources> = {}) {
+  const list: { sheets: { properties: { title: string } }[] } =
+    await getSpreadsheet(id, token, 'sheets(properties(title))')
+  const tabs = matchTabs(list.sheets.map(tab => tab.properties.title), current, edits)
+  // Read only row 1 of matching tabs, once per tab even for shared layouts.
+  const titles = [...new Set(Object.values(tabs))]
+  if (!titles.length) return {}
+  const ranges = titles.map(title => `'${title.replaceAll("'", "''")}'!1:1`)
+  const { sheets }: { sheets: Sheet[] } = await getSpreadsheet(id, token,
+    'sheets(properties(title),data(startColumn,rowData(values(formattedValue))))', ranges)
+  const headers = new Map<string, string[]>()
+  for (const tab of sheets) {
+    const row: string[] = []
+    for (const grid of tab.data ?? [])
+      grid.rowData?.[0]?.values?.forEach((cell, i) => { row[(grid.startColumn ?? 0) + i] = value(cell) })
+    headers.set(tab.properties.title, row)
+  }
+  return matchColumns(tabs, headers)
+}
+
+export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {
+  const sources = validateSources(input)
+  const book: { properties: { title: string }, sheets: Sheet[] } = await getSpreadsheet(id, token,
+    'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,effectiveValue(numberValue),effectiveFormat(numberFormat(type)),note))))',
+    sourceRanges(sources))
   const column = columnIndex(sources.invoiceColumn)
   const receiptColumn = sources.receiptColumn ? columnIndex(sources.receiptColumn) : null
   // Google returns one grid per requested range. Reassemble only the mapped
