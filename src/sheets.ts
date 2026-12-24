@@ -77,7 +77,12 @@ export function readLedger([header = [], ...rows]: Rows, { invoiceSheet, invoice
   return { receipts, next: max + 1 }
 }
 
-type Cell = { formattedValue?: string, note?: string }
+type Cell = {
+  formattedValue?: string
+  effectiveValue?: { numberValue?: number }
+  effectiveFormat?: { numberFormat?: { type: string } }
+  note?: string
+}
 type Sheet = {
   properties: { title: string, sheetId: number }
   data?: { startColumn?: number, rowData?: { values?: Cell[] }[] }[]
@@ -90,10 +95,19 @@ function value(cell?: Cell) {
   return cell?.formattedValue?.trim() ?? ''
 }
 
+function ledgerValue(cell: Cell, receipt: string) {
+  // Use the unrounded number even with grouping separators. Dates and
+  // percentages also have numeric values in Sheets but are not invoice IDs.
+  const number = cell.effectiveValue?.numberValue
+  if (number === undefined) return value(cell)
+  const format = cell.effectiveFormat?.numberFormat?.type
+  return receipt || !format || format === 'NUMBER' || format === 'TEXT' ? String(number) : ''
+}
+
 export class ApiError extends Error {
   status: number
   needsPicker: boolean
-  constructor(status: number, reason?: string) {
+  constructor(status: number, reason?: string, detail?: string) {
     const errors: Record<number, string> = {
       400: 'Bitte die Blattnamen und Spalten in den Datenquellen prüfen.',
       401: 'Google-Anmeldung abgelaufen. Bitte erneut anmelden.',
@@ -103,7 +117,7 @@ export class ApiError extends Error {
     }
     const disabled = reason === 'SERVICE_DISABLED' || reason === 'accessNotConfigured'
     super(disabled ? 'Die Google Sheets API ist für dieses Google-Cloud-Projekt deaktiviert. Bitte die API aktivieren.'
-      : errors[status] ?? 'Google Sheets ist nicht erreichbar. Bitte erneut versuchen.')
+      : detail ?? errors[status] ?? 'Google Sheets ist nicht erreichbar. Bitte erneut versuchen.')
     this.status = status
     this.needsPicker = !disabled && (status === 404 || status === 403)
   }
@@ -112,7 +126,7 @@ export class ApiError extends Error {
 export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {
   const sources = validateSources(input)
   const query = new URLSearchParams({
-    fields: 'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,note))))',
+    fields: 'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,effectiveValue(numberValue),effectiveFormat(numberFormat(type)),note))))',
   })
   for (const range of sourceRanges(sources)) query.append('ranges', range)
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}?${query}`, {
@@ -131,28 +145,29 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
     const tab = book.sheets.find(tab => tab.properties.title === title)
     if (!tab) throw new Error(`Blatt „${title}“ fehlt.`)
     const rows: Rows = []
-    const notes = new Map<number, string>()
+    const invoiceCells = new Map<number, Cell>()
     for (const grid of tab.data ?? []) {
       const start = grid.startColumn ?? 0
       grid.rowData?.forEach((row, i) => {
         const cells = rows[i] ??= []
         row.values?.forEach((cell, j) => {
           cells[start + j] = value(cell)
-          const note = cell.note
-          if (title === sources.invoiceSheet && start + j === column && note) {
-            const prefix = receiptPrefixes.find(prefix => note.startsWith(prefix))
-            if (prefix) notes.set(i, note.slice(prefix.length))
-          }
+          if (title === sources.invoiceSheet && start + j === column && i > 0) invoiceCells.set(i, cell)
         })
       })
     }
-    return { sheetId: tab.properties.sheetId, rows, notes }
+    return { sheetId: tab.properties.sheetId, rows, invoiceCells }
   }
   const customers = sheet(sources.customerSheet)
   const invoices = sources.invoiceSheet === sources.customerSheet ? customers : sheet(sources.invoiceSheet)
-  const ledgerRows = invoices.rows.map((row, i) => [
-    row[column] ?? '', invoices.notes.get(i) ?? (receiptColumn === null ? '' : row[receiptColumn] ?? ''),
-  ])
+  const ledgerRows = invoices.rows.map((row, i) => {
+    const cell = invoices.invoiceCells.get(i)
+    if (!cell) return [row[column] ?? '']
+    const note = cell.note ?? ''
+    const prefix = receiptPrefixes.find(prefix => note.startsWith(prefix))
+    const receipt = prefix ? note.slice(prefix.length) : receiptColumn === null ? '' : row[receiptColumn] ?? ''
+    return [ledgerValue(cell, receipt), receipt]
+  })
   return {
     title: book.properties.title, sources,
     customers: readCustomers(customers.rows, sources),
@@ -164,9 +179,14 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
 
 export type Reservation = { number: number, request: string, target: LedgerTarget }
 
+function lockId(number: number) {
+  return 1000000000 + number
+}
+
 export function reservationBatch({ number, request, target }: Reservation) {
   const { sheetId, column, receiptColumn } = target
   const rowIndex = 1 // Zero-based. Leave the header in row 1.
+  const range = { sheetId, dimension: 'ROWS', startIndex: rowIndex, endIndex: rowIndex + 1 }
   function writeCell(columnIndex: number, userEnteredValue: { numberValue: number } | { stringValue: string }, note?: string) {
     return { updateCells: {
       start: { sheetId, rowIndex, columnIndex },
@@ -174,26 +194,75 @@ export function reservationBatch({ number, request, target }: Reservation) {
       rows: [{ values: [{ userEnteredValue, note }] }],
     } }
   }
-  // The number lock, new row and cell writes must succeed or fail together.
+  // Insert first so deleting this row also deletes the lock. A short UUID
+  // suffix distinguishes successive locks within Sheets' metadata quota.
   return { requests: [
+    { insertDimension: { range, inheritFromBefore: false } },
     { createDeveloperMetadata: { developerMetadata: {
-      metadataId: 1000000000 + number, metadataKey: 'nr',
-      location: { spreadsheet: true }, visibility: 'PROJECT',
+      metadataId: lockId(number), metadataKey: 'nr.' + column, metadataValue: request.slice(-12),
+      location: { dimensionRange: range }, visibility: 'PROJECT',
     } } },
-    { insertDimension: {
-      range: { sheetId, dimension: 'ROWS', startIndex: rowIndex, endIndex: rowIndex + 1 },
-      inheritFromBefore: false,
-    } },
     writeCell(column, { numberValue: number }, receiptColumn === null ? receiptPrefix + request : undefined),
     ...(receiptColumn === null ? [] : [writeCell(receiptColumn, { stringValue: request })]),
   ] as const }
 }
 
-export async function reserve(id: string, token: string, reservation: Reservation) {
-  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}:batchUpdate`, {
+async function findLock(url: string, token: string, { number, target }: Reservation) {
+  const metadataId = lockId(number)
+  const response = await fetch(`${url}/developerMetadata/${metadataId}`, {
+    headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: AbortSignal.timeout(20000),
+  })
+  if (response.status === 404) return
+  if (!response.ok) throw new ApiError(response.status)
+  const marker = await response.json()
+  const { metadataKey, metadataValue, visibility, location } = marker
+  if (marker.metadataId !== metadataId || visibility !== 'PROJECT') return
+  // Old versions tagged the spreadsheet itself, even after a row was deleted.
+  if (metadataKey === 'nr' && !metadataValue && location?.spreadsheet === true)
+    return { metadataId, metadataKey, visibility, metadataLocation: { spreadsheet: true }, locationMatchingStrategy: 'EXACT_LOCATION' }
+  const row = location?.dimensionRange
+  if (metadataKey === 'nr.' + target.column && typeof metadataValue === 'string' && metadataValue &&
+      row?.dimension === 'ROWS' && row.sheetId === target.sheetId)
+    return { metadataId, metadataKey, visibility, metadataValue }
+}
+
+async function writeBatch(url: string, token: string, requests: readonly object[]) {
+  const response = await fetch(url + ':batchUpdate', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(reservationBatch(reservation)), signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({ requests }), signal: AbortSignal.timeout(20000),
   })
-  if (!response.ok) throw new ApiError(response.status)
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}))
+    const detail = response.status === 400 || response.status === 409
+      ? 'Google Sheets konnte Zeile 2 nicht schreiben. ' + (error?.message || 'Bitte die Schreibrechte und den Blattschutz prüfen.')
+      : undefined
+    throw new ApiError(response.status, error?.details?.[0]?.reason, detail)
+  }
+}
+
+// A changed workbook needs review in the editor. Never automatically issue a
+// different number, or retry a write with an unknown outcome.
+export async function reserve(id: string, token: string, reservation: Reservation, live: Workbook): Promise<Workbook | undefined> {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`
+  const { requests } = reservationBatch(reservation)
+  try {
+    await writeBatch(url, token, requests)
+  } catch (error) {
+    if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error
+    const lock = await findLock(url, token, reservation)
+    if (!lock) throw error
+    // Read *after* observing the lock to see any competing writer's row.
+    const latest = await readWorkbook(id, token, live.sources)
+    if (latest.receipts.get(reservation.number)?.has(reservation.request)) return
+    if (latest.next !== reservation.number || JSON.stringify(latest.target) !== JSON.stringify(reservation.target) ||
+        JSON.stringify(latest.sender) !== JSON.stringify(live.sender) ||
+        JSON.stringify(latest.customers) !== JSON.stringify(live.customers)) return latest
+    // Remove only the observed generation. If another tab already replaced
+    // it, the unique ID still conflicts and Sheets rolls back the entire batch.
+    await writeBatch(url, token, [
+      { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: lock } } },
+      ...requests,
+    ])
+  }
 }

@@ -50,9 +50,13 @@ test('simultaneous attempts use the same unique metadata ID and distinct receipt
   const a = reservationBatch({ number: 389, request: 'a', target })
   const b = reservationBatch({ number: 389, request: 'b', target })
   const c = reservationBatch({ number: 390, request: 'c', target })
-  assert.deepEqual(a.requests[0], b.requests[0])
+  const first = a.requests[1].createDeveloperMetadata.developerMetadata
+  const second = b.requests[1].createDeveloperMetadata.developerMetadata
+  assert.equal(first.metadataId, second.metadataId)
+  assert.notEqual(first.metadataValue, second.metadataValue)
+  assert.deepEqual(first.location, { dimensionRange: a.requests[0].insertDimension.range })
   assert.notDeepEqual(a.requests[3], b.requests[3])
-  assert.notDeepEqual(b.requests[0], c.requests[0])
+  assert.notEqual(second.metadataId, c.requests[1].createDeveloperMetadata.developerMetadata.metadataId)
 })
 
 function sheet(title: string, sheetId: number, rows: string[][], startColumn = 0) {
@@ -70,8 +74,8 @@ test('read only selected ranges and send only a number and receipt to the invoic
       assert.equal(url, 'https://sheets.googleapis.com/v4/spreadsheets/selected:batchUpdate')
       const body = JSON.parse(String(options.body))
       assert.equal(body.requests.length, 4)
-      assert.equal(body.requests[0].createDeveloperMetadata.developerMetadata.metadataId, 1000000389)
-      assert.deepEqual(body.requests[1].insertDimension, {
+      assert.equal(body.requests[1].createDeveloperMetadata.developerMetadata.metadataId, 1000000389)
+      assert.deepEqual(body.requests[0].insertDimension, {
         range: { sheetId: 42, dimension: 'ROWS', startIndex: 1, endIndex: 2 },
         inheritFromBefore: false,
       })
@@ -90,7 +94,7 @@ test('read only selected ranges and send only a number and receipt to the invoic
   const book = await readWorkbook('selected', 'mock', { ...defaultSources, receiptColumn: 'B' })
   assert.equal(book.customers[0].zip, '04109')
   assert.equal(book.sender.paymentDays, 10)
-  await reserve('selected', 'mock', { number: book.next, target: book.target, request: 'receipt' })
+  await reserve('selected', 'mock', { number: book.next, target: book.target, request: 'receipt' }, book)
   assert.equal(mock.mock.callCount(), 2)
 })
 
@@ -110,7 +114,7 @@ test('custom sources survive reload and an uncertain write in a multi-letter col
       const [cell] = updateCells.rows[0].values
       assert.equal(cell.userEnteredValue.numberValue, 400)
       const rows = invoices.data[0].rowData
-      rows.splice(requests[1].insertDimension.range.startIndex, 0,
+      rows.splice(requests[0].insertDimension.range.startIndex, 0,
         { values: [{ ...cell, formattedValue: String(cell.userEnteredValue.numberValue) }] })
       assert.deepEqual(rows.map(row => row.values[0].formattedValue), ['Invoice Number', '400', '00399', '384'])
       throw new Error('lost response')
@@ -122,7 +126,7 @@ test('custom sources survive reload and an uncertain write in a multi-letter col
   assert.equal(book.customers[0].name, 'Müller')
   assert.equal(book.sources.invoiceColumn, 'AA')
   assert.equal(book.next, 400)
-  await assert.rejects(reserve('selected', 'mock', { number: book.next, target: book.target, request: 'mine' }), /lost response/)
+  await assert.rejects(reserve('selected', 'mock', { number: book.next, target: book.target, request: 'mine' }, book), /lost response/)
   const refreshed = await readWorkbook('selected', 'mock', book.sources)
   assert.equal(refreshed.next, 401)
   assert.ok(refreshed.receipts.get(book.next)?.has('mine'))
@@ -150,7 +154,7 @@ test('sharing a tab keeps neighbouring customer fields out of invoice reads and 
   assert.equal(book.next, 13)
   assert.equal(book.receipts.has(6), false)
   const batch = reservationBatch({ number: book.next, target: book.target, request: 'mine' })
-  const insert = batch.requests[1].insertDimension!
+  const insert = batch.requests[0].insertDimension
   assert.deepEqual(insert.range, { sheetId: 0, dimension: 'ROWS', startIndex: 1, endIndex: 2 })
   const write = batch.requests[2].updateCells!
   assert.deepEqual(write.start, { sheetId: 0, rowIndex: 1, columnIndex: 1 })
@@ -185,6 +189,19 @@ test('only use column B for receipts when explicitly reserved', async t => {
   assert.equal(book.next, 13)
   assert.equal(book.target.receiptColumn, null)
   assert.equal(book.receipts.has(12), false)
+})
+
+test('formatted invoice numbers block reuse without counting dates or rounded fractions', async t => {
+  const invoices = sheet('Rechnungen', 42, [['Nummer'], ['1.000'], ['24.12.2026'], ['1.002']])
+  const rows = invoices.data[0].rowData
+  for (const [index, numberValue, type] of [[1, 1000, 'NUMBER'], [2, 46380, 'DATE'], [3, 1001.8, 'NUMBER']] as const)
+    Object.assign(rows[index].values[0], { effectiveValue: { numberValue }, effectiveFormat: { numberFormat: { type } } })
+  Object.assign(rows[1].values[0], { note: 'Invoicing: committed' })
+  const sheets = [invoices, sheet('Kunden', 0, customers), sheet('Einstellungen', 14, settings)]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ properties: { title: 'Test' }, sheets }))
+  const book = await readWorkbook('selected', 'mock')
+  assert.equal(book.next, 1001)
+  assert.ok(book.receipts.get(1000)?.has('committed'))
 })
 
 test('bad sources fail before requesting Google data and wrong headers identify the cell', async t => {
@@ -250,4 +267,83 @@ test('require letters and reject collisions, including shared tabs and optional 
   assert.deepEqual(sourceRanges(sources), ["'Kunden'!A:E", "'Rechnungen'!A:A", "'Einstellungen'!A:B"])
   assert.equal(readCustomers([customers[0], [...customers[1], 'ignore']], sources)[0].number, '')
   assert.throws(() => readCustomers(customers, { ...sources, nameColumn: 'M' }), /Name.*M1/)
+})
+
+const legacy = { metadataId: 1000000389, metadataKey: 'nr', visibility: 'PROJECT', location: { spreadsheet: true } }
+const target = { sheetId: 42, column: 6, receiptColumn: null }
+const attempt = { number: 389, request: 'mine', target }
+const oldRow = reservationBatch({ ...attempt, request: 'old' }).requests[1].createDeveloperMetadata.developerMetadata
+
+async function conflict(t: import('node:test').TestContext, marker: object | null, competing?: string) {
+  const invoices = sheet('Cashflow', 42, [['Nummer'], [''], ['388']], 6)
+  const sheets = [invoices, sheet('Kunden', 0, customers), sheet('Einstellungen', 14, settings)]
+  const writes: ReturnType<typeof JSON.parse>[] = []
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer mock')
+    if (init.method === 'POST') {
+      calls.push('write')
+      const { requests } = JSON.parse(String(init.body))
+      writes.push(requests)
+      if (requests[0].deleteDeveloperMetadata) return Response.json({})
+      return Response.json({ error: { message: 'Rejected by Sheets' } }, { status: 400 })
+    }
+    if (url.includes('/developerMetadata/')) {
+      calls.push('lock')
+      assert.equal(url, 'https://sheets.googleapis.com/v4/spreadsheets/selected/developerMetadata/1000000389')
+      if (competing) Object.assign(invoices.data[0].rowData[1].values[0], {
+        formattedValue: '00389', effectiveValue: { numberValue: 389 }, note: 'Invoicing: ' + competing,
+      })
+      return marker ? Response.json(marker) : Response.json({}, { status: 404 })
+    }
+    calls.push('read')
+    return Response.json({ properties: { title: 'Test' }, sheets })
+  })
+  const live = await readWorkbook('selected', 'mock', { ...defaultSources, invoiceSheet: 'Cashflow', invoiceColumn: 'G' })
+  return { calls, writes, issue: () => reserve('selected', 'mock', attempt, live) }
+}
+
+test('a deleted test row with a legacy spreadsheet lock is repaired in the same batch as the new row', async t => {
+  const { calls, writes, issue } = await conflict(t, legacy)
+  assert.equal(await issue(), undefined)
+  assert.deepEqual(calls, ['read', 'write', 'lock', 'read', 'write'])
+  assert.deepEqual(writes[1][0].deleteDeveloperMetadata.dataFilter.developerMetadataLookup, {
+    metadataId: legacy.metadataId, metadataKey: 'nr', visibility: 'PROJECT',
+    metadataLocation: { spreadsheet: true }, locationMatchingStrategy: 'EXACT_LOCATION',
+  })
+  assert.deepEqual(writes[1].slice(1), writes[0])
+  assert.equal(writes[1][3].updateCells.start.columnIndex, 6)
+})
+
+test('clearing only the number replaces exactly the old row lock, never the next writer’s lock', async t => {
+  const { writes, issue } = await conflict(t, oldRow)
+  await issue()
+  assert.deepEqual(writes[1][0].deleteDeveloperMetadata.dataFilter.developerMetadataLookup, {
+    metadataId: oldRow.metadataId, metadataKey: oldRow.metadataKey, metadataValue: 'old', visibility: 'PROJECT',
+  })
+  assert.equal(writes[1][2].createDeveloperMetadata.developerMetadata.metadataValue, 'mine')
+  assert.deepEqual(writes[1].slice(1), writes[0])
+})
+
+test('an invoice issued concurrently is returned for review without a second write', async t => {
+  const { writes, issue } = await conflict(t, oldRow, 'other')
+  assert.equal((await issue())?.next, 390)
+  assert.equal(writes.length, 1)
+})
+
+test('an already committed receipt finishes without inserting a second row', async t => {
+  const { writes, issue } = await conflict(t, oldRow, 'mine')
+  assert.equal(await issue(), undefined)
+  assert.equal(writes.length, 1)
+})
+
+test('other metadata and unrelated Sheets errors never trigger a delete or hide the reason', async t => {
+  for (const marker of [null, { ...legacy, metadataKey: 'other' }, { ...legacy, visibility: 'DOCUMENT' },
+    { ...oldRow, metadataKey: 'nr.7' }, { ...oldRow, location: { dimensionRange: { sheetId: 8, dimension: 'ROWS' } } }]) {
+    await t.test(JSON.stringify(marker), async sub => {
+      const { writes, issue } = await conflict(sub, marker)
+      await assert.rejects(issue(), /Rejected by Sheets/)
+      assert.equal(writes.length, 1)
+    })
+  }
 })

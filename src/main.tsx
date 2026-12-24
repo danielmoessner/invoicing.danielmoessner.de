@@ -8,8 +8,8 @@ import { loadLogo } from './logo.ts'
 import { browserMeasure, layout } from './layout.ts'
 import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
 import {
-  authorize, configuredSources, connectSheet, forgetSources, loadSources, prepareGoogle,
-  saveSources, spreadsheetId, type Connection, type Session,
+  authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
+  restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, type Connection, type Session,
 } from './google.ts'
 import { ApiError, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, validateSources, type Sources } from './sources.ts'
@@ -71,6 +71,7 @@ function SourceFields({ sources, change }: { sources: Sources, change: (next: So
 function App() {
   const [config, setConfig] = useState<Awaited<ReturnType<typeof prepareGoogle>>>()
   const [connection, setConnection] = useState<LoadedConnection>()
+  const [restoring, setRestoring] = useState(() => !!savedSession())
   const [draft, setDraft] = useState<Draft>(demo.example)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -95,13 +96,29 @@ function App() {
   useEffect(() => {
     Promise.all([document.fonts.load('400 10px OpenSans'), document.fonts.load('700 10px OpenSans')])
       .then(() => setFontsReady(true)).catch(() => setError('Schrift konnte nicht geladen werden. Bitte neu laden.'))
-    prepareGoogle().then(setConfig).catch(e => {
-      setLoginError(e.message)
-    })
+    prepareGoogle().then(async config => {
+      setConfig(config)
+      if (!config || !restoring) return
+      try {
+        const selected = await restoreConnection(config)
+        if (selected) await openSheet(selected)
+      } catch (e) {
+        setError(handleError(e))
+      }
+    }).catch(e => setLoginError(e.message)).finally(() => setRestoring(false))
   }, [])
   useEffect(() => {
     if (error) errorBox.current?.scrollIntoView({ block: 'nearest' })
   }, [error])
+
+  function handleError(e: unknown) {
+    if (e instanceof ApiError && e.status === 401 && connection) {
+      forgetSession()
+      setConnection({ ...connection, session: { ...connection.session, expires: 0 } })
+    }
+    return e instanceof Error && !(e instanceof TypeError || e instanceof DOMException)
+      ? e.message : 'Verbindung fehlgeschlagen. Bitte erneut versuchen.'
+  }
 
   async function run(task: () => Promise<void>) {
     if (busy) return
@@ -110,10 +127,7 @@ function App() {
     try {
       await task()
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401 && connection)
-        setConnection({ ...connection, session: { ...connection.session, expires: 0 } })
-      setError(e instanceof Error && !(e instanceof TypeError || e instanceof DOMException)
-        ? e.message : 'Verbindung fehlgeschlagen. Bitte erneut versuchen.')
+      setError(handleError(e))
     } finally {
       setBusy(false)
     }
@@ -128,10 +142,12 @@ function App() {
     setConnectError('')
   }
 
-  function remember(id: string, mapping: Sources) {
+  function remember(session: Session, mapping: Sources) {
     try {
-      saveSources(id, mapping)
+      saveSources(session.id, mapping)
+      saveSession(config!, session)
     } catch {
+      forgetSession()
       setError('Verbunden. Der Browser konnte die Datenquellen nicht speichern.')
     }
   }
@@ -154,6 +170,13 @@ function App() {
     }
   }
 
+  async function openSheet(selected: Connection) {
+    setConnection({ ...selected, logo: await loadLogo(selected.book.sender.logoUrl) })
+    setLink('')
+    setDraft(newDraft())
+    setMobilePreview(false)
+  }
+
   async function connect() {
     if (!config) return
     setConnectError('')
@@ -162,28 +185,26 @@ function App() {
       if (connection) {
         const session = await sessionFor(connection)
         await refresh(await readWorkbook(session.id, session.token, mapping), session)
-        remember(session.id, mapping)
+        remember(session, mapping)
         setDialog(null)
         return
       }
       setDialog(null)
       const selected = await connectSheet(config, link, mapping)
       if (!selected) return setDialog('connect')
-      setConnection({ ...selected, logo: await loadLogo(selected.book.sender.logoUrl) })
-      remember(selected.session.id, selected.book.sources)
-      setLink('')
-      setDraft(newDraft())
-      setMobilePreview(false)
+      await openSheet(selected)
+      remember(selected.session, selected.book.sources)
     } catch (e) {
-      setConnectError(e instanceof Error && !(e instanceof TypeError || e instanceof DOMException)
-        ? e.message : 'Google Sheets ist nicht erreichbar. Bitte Verbindung und Browser-Einstellungen prüfen.')
+      setConnectError(handleError(e))
       setDialog('connect')
     }
   }
 
   async function sessionFor(current: LoadedConnection) {
     if (current.session.expires > Date.now()) return current.session
+    forgetSession()
     const session = { id: current.session.id, ...await authorize(config!) }
+    saveSession(config!, session)
     setConnection({ ...current, session })
     return session
   }
@@ -199,6 +220,12 @@ function App() {
     setPending(undefined)
     setIssued(result)
     download(result)
+  }
+
+  async function reviewChanges(latest: Workbook, session: Session) {
+    setPending(undefined)
+    await refresh(latest, session)
+    setError('Daten in Google Sheets haben sich geändert. Bitte die aktualisierte Vorschau prüfen und noch einmal bestätigen.')
   }
 
   async function submit() {
@@ -218,29 +245,26 @@ function App() {
     if (live.next !== invoice.number || live.target.sheetId !== book!.target.sheetId ||
         live.target.receiptColumn !== book!.target.receiptColumn ||
         JSON.stringify(live.sender) !== JSON.stringify(invoice.sender) ||
-        !live.customers.some(c => JSON.stringify(c) === JSON.stringify(invoice.customer))) {
-      setPending(undefined)
-      await refresh(live, session)
-      throw new Error('Daten in Google Sheets haben sich geändert. Bitte die aktualisierte Vorschau prüfen und noch einmal bestätigen.')
-    }
+        !live.customers.some(c => JSON.stringify(c) === JSON.stringify(invoice.customer)))
+      return reviewChanges(live, session)
 
     // Generate the complete document before consuming the number.
     const result = pending ?? {
       name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name, connection?.logo),
       reservation: { number: live.next, request: crypto.randomUUID(), target: live.target },
     }
+    let changed
     try {
-      await reserve(session.id, session.token, result.reservation)
+      changed = await reserve(session.id, session.token, result.reservation, live)
     } catch (e) {
       if (e instanceof ApiError && e.status < 500 && e.status !== 408) {
         setPending(undefined)
-        if (e.status === 400)
-          throw new Error('Die Nummer konnte nicht reserviert werden. Bitte Tabelle neu laden und die nächste Nummer prüfen.')
         throw e
       }
       setPending(result)
       throw new Error('Google hat die Nummer noch nicht bestätigt. Bitte erneut prüfen, ohne die Seite zu schließen.')
     }
+    if (changed) return reviewChanges(changed, session)
     finish(result)
   }
 
@@ -253,9 +277,15 @@ function App() {
     document.querySelector('.editor')?.scrollTo(0, 0)
   }
 
+  const brand = <div class="brand"><img src="/invoicing.svg" width="33" height="33" alt="" />Invoicing</div>
+  if (restoring) return <header>
+    {brand}
+    <div class="account" role="status"><LoaderCircle class="spin" size={17}/> Tabelle wird geladen …</div>
+  </header>
+
   return <>
     <header>
-      <div class="brand"><img src="/invoicing.svg" width="33" height="33" alt="" />Invoicing</div>
+      {brand}
       {connection ? <div class="account">
         <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(connection.session.id)}/edit`} target="_blank" rel="noopener noreferrer">
           <Sheet size={18}/><span>{connection.book.title}</span>
@@ -349,6 +379,7 @@ function App() {
       <h2 id="modal-heading">Verbindung trennen?</h2>
       <p>Der aktuelle Entwurf und der lokale Zugriff auf deine Tabelle werden verworfen.</p>
       <button class="primary" onClick={() => {
+        forgetSession()
         setDialog(null); setConnection(undefined); setSources(defaultSources); setDraft(demo.example()); setError(''); setMobilePreview(false)
       }}>Verbindung trennen</button>
     </Dialog>}

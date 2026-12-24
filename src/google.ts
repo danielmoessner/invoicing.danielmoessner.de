@@ -30,6 +30,7 @@ export function spreadsheetId(link: string) {
 }
 
 const savedSourceKey = 'faktura.sources.v1'
+const sessionKey = 'invoicing.session.v1'
 
 // Keep only the file ID and the validated fields. A connection also contains
 // the access token and workbook data and must never be serialized.
@@ -53,7 +54,49 @@ export function loadSources() {
 }
 
 export function forgetSources() {
+  forgetSession()
   localStorage.removeItem(savedSourceKey)
+}
+
+// Never persist credentials in the long-lived mapping or serialize a workbook.
+export function forgetSession() {
+  try { sessionStorage.removeItem(sessionKey) } catch { /* Storage may be disabled. */ }
+}
+
+export function saveSession({ clientId }: Config, { id, token, expires }: Session) {
+  try {
+    sessionStorage.setItem(sessionKey, JSON.stringify({ clientId, id, token, expires }))
+  } catch {
+    forgetSession()
+  }
+}
+
+export function savedSession(): (Session & { clientId: string }) | undefined {
+  try {
+    const raw = sessionStorage.getItem(sessionKey)
+    if (!raw) return
+    const { clientId, id, token, expires } = JSON.parse(raw)
+    if (typeof clientId === 'string' && typeof id === 'string' && typeof token === 'string' && token &&
+        Number.isFinite(expires) && expires > Date.now()) return { clientId, id, token, expires }
+  } catch { /* Ignore corrupt or unavailable storage. */ }
+  forgetSession()
+}
+
+export async function restoreConnection(config: Config): Promise<Connection | undefined> {
+  const session = savedSession()
+  if (!session) return
+  const saved = loadSources()
+  if (session.clientId !== config.clientId || !saved || spreadsheetId(saved.link) !== session.id) {
+    forgetSession()
+    return
+  }
+  try {
+    const book = await readWorkbook(session.id, session.token, saved.sources)
+    return { session, book }
+  } catch (error) {
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) forgetSession()
+    throw error
+  }
 }
 
 function loadScript(url: string) {

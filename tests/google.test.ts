@@ -1,23 +1,32 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultSources } from '../src/sources.ts'
-import { configuredSources, connectSheet, forgetSources, loadSources, saveSources, spreadsheetId } from '../src/google.ts'
+import {
+  configuredSources, connectSheet, forgetSession, forgetSources, loadSources, restoreConnection,
+  saveSession, saveSources, spreadsheetId,
+} from '../src/google.ts'
 
 const config = { clientId: 'test', apiKey: 'key', projectNumber: '123' }
 const link = 'https://docs.google.com/spreadsheets/d/book_01-xy/edit?gid=3#gid=3'
 
-test('remember only the selected ID and validated sources, then forget them', t => {
+function storage(t: import('node:test').TestContext, name: 'localStorage' | 'sessionStorage') {
   const saved = new Map<string, string>()
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+  Object.defineProperty(globalThis, name, { configurable: true, value: {
     getItem: (key: string) => saved.get(key),
     setItem: (key: string, value: string) => saved.set(key, value),
     removeItem: (key: string) => saved.delete(key),
   } })
   t.after(() => {
-    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
-    else Reflect.deleteProperty(globalThis, 'localStorage')
+    if (previous) Object.defineProperty(globalThis, name, previous)
+    else Reflect.deleteProperty(globalThis, name)
   })
+  return saved
+}
+
+test('remember only the selected ID and validated sources, then forget them', t => {
+  const saved = storage(t, 'localStorage')
+  storage(t, 'sessionStorage')
   assert.equal(loadSources(), undefined)
   const mapping = { ...defaultSources, customerSheet: 'Contacts', invoiceSheet: 'Ledger', invoiceColumn: 'G',
     customerNumberColumn: '', settingsValueColumn: 'D', receiptColumn: 'Q' }
@@ -83,6 +92,67 @@ function sheetResponse() {
   }))
   return Response.json({ properties: { title: 'Faktura' }, sheets })
 }
+
+test('reload reuses the tab token and reads the mapped sheet afresh without a Google popup', async t => {
+  const persistent = storage(t, 'localStorage')
+  const tab = storage(t, 'sessionStorage')
+  const auth = { id: 'book_01-xy', expires: Date.now() + 100000, token: 'private', data: 'excluded' }
+  saveSources(auth.id, { ...defaultSources, invoiceColumn: 'G' })
+  saveSession(config, auth)
+  assert.ok(![...persistent.values()][0].includes(auth.token))
+  assert.deepEqual(JSON.parse([...tab.values()][0]), {
+    id: auth.id, expires: auth.expires, clientId: config.clientId, token: auth.token,
+  })
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer private')
+    assert.equal(new URL(url).pathname, '/v4/spreadsheets/book_01-xy')
+    assert.equal(new URL(url).searchParams.getAll('ranges')[1], "'Rechnungen'!G:G")
+    const response = await sheetResponse().json()
+    response.sheets[1].data[0].startColumn = 6
+    return Response.json(response)
+  })
+  assert.equal((await restoreConnection(config))?.book.next, 389)
+  forgetSession()
+  assert.equal(await restoreConnection(config), undefined)
+  assert.equal(mock.mock.callCount(), 1)
+  assert.equal(loadSources()?.sources.invoiceColumn, 'G')
+  saveSession(config, auth)
+  forgetSources()
+  assert.equal(tab.size, 0)
+})
+
+test('expired, corrupt, wrong-client and wrong-file sessions cannot trigger a request', async t => {
+  storage(t, 'localStorage')
+  const tab = storage(t, 'sessionStorage')
+  const auth = { id: 'book_01-xy', token: 'private', expires: Date.now() + 100000 }
+  const mock = t.mock.method(globalThis, 'fetch', async () => sheetResponse())
+  saveSources(auth.id, defaultSources)
+  saveSession(config, { ...auth, expires: Date.now() })
+  assert.equal(await restoreConnection(config), undefined)
+  saveSession(config, auth)
+  tab.set([...tab.keys()][0], '{')
+  assert.equal(await restoreConnection(config), undefined)
+  saveSession(config, auth)
+  assert.equal(await restoreConnection({ ...config, clientId: 'other' }), undefined)
+  saveSession(config, auth)
+  saveSources('book2', defaultSources)
+  assert.equal(await restoreConnection(config), undefined)
+  assert.equal(tab.size, 0)
+  assert.equal(mock.mock.callCount(), 0)
+})
+
+test('reject revoked access once and keep the saved column mapping for sign-in', async t => {
+  storage(t, 'localStorage')
+  const tab = storage(t, 'sessionStorage')
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 401 }))
+  saveSources('book', defaultSources)
+  saveSession(config, { id: 'book', expires: Date.now() + 100000, token: 'revoked' })
+  await assert.rejects(restoreConnection(config), /abgelaufen/)
+  assert.equal(tab.size, 0)
+  assert.equal(await restoreConnection(config), undefined)
+  assert.deepEqual(loadSources()?.sources, defaultSources)
+  assert.equal(mock.mock.callCount(), 1)
+})
 
 test('an authorized sheet opens by link without loading the embedded picker or writing', async t => {
   googleLogin(t)

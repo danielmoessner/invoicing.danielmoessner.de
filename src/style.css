@@ -14,7 +14,13 @@
   color: #141b2a;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-  --blue: #345bf1;
+  --primary: #ffd269;
+  --primary-pressed: #f2ac36;
+  --on-primary: #262f4b;
+  --accent-text: #875000;
+  --accent-bg: #fff1ca;
+  --accent-subtle: #fff8e7;
+  --focus: #ac6900;
   --subtle: #636d80;
   --line: #e5e8ee;
   --border: #d7dce5;
@@ -35,8 +41,8 @@ button, .brand, .account, .account a, .demo, .title, .toolbar, .toolbar span, .z
 }
 button { justify-content: center; transition: background .15s, color .15s, border-color .15s }
 button:disabled { cursor: default; opacity: .46 }
-button:focus-visible, a:focus-visible { outline: 3px solid #97adff; outline-offset: 3px }
-a { color: var(--blue) }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px }
+a { color: var(--accent-text) }
 svg { flex-shrink: 0 }
 .lucide { stroke-width: 1.8 }
 ::placeholder, .placeholder { color: #8b94a5 }
@@ -53,7 +59,7 @@ header {
 .brand { font-size: 23px; font-weight: 735; letter-spacing: -1px; gap: 8px; color: #101725 }
 .account { gap: 18px; font-size: 13px; font-weight: 520 }
 .demo { color: #646d7e; gap: 8px; font-size: 13px }
-.demo i { height: 7px; width: 7px; background: #e9a23c; border-radius: 50% }
+.demo i { height: 7px; width: 7px; background: var(--primary-pressed); border-radius: 50% }
 .connect {
   padding: 0 15px;
   height: 39px;
@@ -68,7 +74,7 @@ header {
 .account a svg, .success { color: #138251 }
 .account a span { max-width: 33vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .account button:not(.connect) { color: var(--subtle) }
-.account button:not(.connect):hover { color: var(--blue) }
+.account button:not(.connect):hover { color: var(--accent-text) }
 nav { display: none }
 main { height: calc(100dvh - var(--head)); display: grid; grid-template-columns: 51% 49% }
 .editor, .preview { min-height: 0; min-width: 0 }
@@ -82,8 +88,8 @@ h1 { font-size: clamp(28px, 2.15vw, 36px); letter-spacing: -.045em; font-weight:
   font-weight: 570;
   font-variant-numeric: tabular-nums;
   letter-spacing: .01em;
-  color: #375adb;
-  background: #edf2ff;
+  color: var(--accent-text);
+  background: var(--accent-bg);
   padding: 5px 9px;
   border-radius: 7px;
 }
@@ -104,8 +110,8 @@ label { display: block; font-size: 13px; font-weight: 550; color: #323b4c; line-
 }
 .control:hover { border-color: #aeb8ca }
 .control:focus, .control:focus-within, .customer-button[aria-expanded=true] {
-  border-color: #6a88f9;
-  box-shadow: 0 0 0 3px #365df419;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--accent-bg);
 }
 .customer { position: relative }
 .customer-button { margin-top: 8px; height: 68px; gap: 12px; padding: 0 16px 0 13px }
@@ -113,8 +119,8 @@ label { display: block; font-size: 13px; font-weight: 550; color: #323b4c; line-
 .avatar {
   display: grid;
   place-items: center;
-  background: #e9eeff;
-  color: #3959d0;
+  background: var(--accent-bg);
+  color: var(--accent-text);
   border-radius: 50%;
   font-size: 14px;
   font-weight: 600;
@@ -143,8 +149,8 @@ label { display: block; font-size: 13px; font-weight: 550; color: #323b4c; line-
 .results { max-height: 220px; overflow: auto; padding: 5px }
 .results button { width: 100%; padding: 9px; border-radius: 7px; justify-content: flex-start }
 .results p { padding: 18px; color: var(--subtle) }
-.results button.highlight { background: #f6f8fc }
-.results button:hover { background: #edf2ff }
+.results button.highlight, .results button:hover { background: var(--accent-subtle) }
+.results button:is(.highlight, :hover) .avatar { background: var(--primary); color: var(--on-primary) }
 .dates { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 21px }
 .calendar { position: relative; margin-top: 8px; gap: 10px; font-variant-numeric: tabular-nums }
 .calendar svg { color: #697488 }
@@ -181,21 +187,20 @@ h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.03em
 .vat svg { position: absolute; right: 8px; top: 14px; pointer-events: none; color: var(--subtle) }
 .line select, .line .unit input { appearance: none; padding-right: 22px }
 .unit input { scroll-margin-block: 100px }
-.line:has(.unit input:focus) { background: #eff9fe; box-shadow: 0 0 0 5px #eff9fe; border-radius: 6px }
-.unit input:focus { border-color: #009cea; box-shadow: 0 0 0 2px #009cea1c }
+.line:has(.unit input:focus) { background: var(--accent-subtle); box-shadow: 0 0 0 5px var(--accent-subtle); border-radius: 6px }
 .unit-toggle { position: absolute; inset: 0 0 0 auto; width: 28px; color: var(--subtle) }
 .unit-toggle:hover { color: #141b2a }
 .unit-menu, .unit-help {
   position: absolute;
   z-index: 4;
   background: white;
-  color: #163747;
+  color: var(--on-primary);
   border-radius: 7px;
   box-shadow: 0 3px 12px #112c4226;
 }
 .unit-menu { top: calc(100% + 4px); inset-inline: 0; overflow: hidden }
 .unit-menu button { width: 100%; height: 38px; justify-content: flex-start; padding-left: 12px; font-size: 14px }
-.unit-menu button:hover, .unit-menu .highlight { background: #eaf5fe }
+.unit-menu button:hover, .unit-menu .highlight { background: var(--accent-bg) }
 .unit-help {
   width: min(270px, 60vw);
   bottom: calc(100% + 7px);
@@ -222,8 +227,8 @@ h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.03em
 .delete { height: 42px; color: #929bac }
 .delete:hover:not(:disabled) { color: #da4040 }
 .delete:disabled { visibility: hidden }
-.add { font-size: 13.5px; font-weight: 560; color: var(--blue); margin-top: 17px; gap: 6px; min-height: 25px }
-.add:hover { color: #1b3dd3 }
+.add { font-size: 13.5px; font-weight: 560; color: var(--accent-text); margin-top: 17px; gap: 6px; min-height: 25px }
+.add:hover { color: #603700 }
 .add svg { stroke-width: 2.1 }
 .totals { margin: calc(var(--space) - 4px) 0 var(--space); color: #596376 }
 .totals div { display: flex; justify-content: space-between; line-height: 21px; margin-bottom: 11px }
@@ -232,19 +237,19 @@ dd { font-weight: 510; color: #323c50; font-variant-numeric: tabular-nums }
 .gross, .gross dd { color: #101828; font-weight: 660 }
 .gross dd { font-size: 23px; line-height: 28px }
 .primary {
-  background: var(--blue);
-  color: white;
+  background: var(--primary);
+  color: var(--on-primary);
   width: 100%;
   height: 50px;
   border-radius: 10px;
-  box-shadow: 0 2px 4px #2245cd21, inset 0 1px #ffffff20;
+  box-shadow: 0 2px 4px #87500018, inset 0 0 0 1px #87500016;
   font-size: 15px;
   font-weight: 570;
   letter-spacing: -.01em;
 }
 .primary svg { width: 19px; height: 19px; stroke-width: 2 }
-.primary:hover:not(:disabled) { background: #264cdf }
-.primary:active:not(:disabled) { background: #2141c1 }
+.primary:hover:not(:disabled) { background: #ffc34c }
+.primary:active:not(:disabled) { background: var(--primary-pressed) }
 .actions small { display: block; text-align: center; color: var(--subtle); margin-top: 12px }
 .error { display: flex; gap: 8px; padding: 12px; border-radius: 8px; background: #fff1ed; color: #9c3416; margin-bottom: 14px; font-size: 13px; line-height: 1.45 }
 .spin { animation: spin 1s linear infinite }
@@ -300,7 +305,7 @@ dialog:has(.sources) { width: min(580px, 94vw); padding-block: 26px 0; max-heigh
 .source-help { font-size: 13px; margin: 14px 0 }
 .source-heading, .sheet-row { display: grid; grid-template-columns: minmax(124px, 1fr) 1.4fr; align-items: center }
 .source-heading { font-size: 11.5px; font-weight: 550; color: var(--subtle); padding: 0 12px 7px }
-.sheet-row { background: #f2f5fb; padding: 7px 12px; border-radius: 9px; font-size: 14px; font-weight: 650 }
+.sheet-row { background: var(--accent-subtle); padding: 7px 12px; border-radius: 9px; font-size: 14px; font-weight: 650 }
 .sources .control { margin: 0; height: 34px; border-radius: 7px; padding: 0 10px; font-size: 13px }
 .columns { display: grid; gap: 7px 28px; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px 15px }
 .columns label { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 465 }
@@ -308,13 +313,13 @@ dialog:has(.sources) { width: min(580px, 94vw); padding-block: 26px 0; max-heigh
 .sources fieldset:last-child .columns { padding-bottom: 4px }
 .source-actions { position: sticky; bottom: 0; padding-block: 14px 24px; background: white }
 .source-memory { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--subtle); margin-bottom: 12px }
-.source-memory button { color: var(--blue); font-weight: 560; min-height: 24px; flex-shrink: 0 }
+.source-memory button { color: var(--accent-text); font-weight: 560; min-height: 24px; flex-shrink: 0 }
 .source-actions .primary { margin-top: 0; height: 46px }
 .source-actions .error { margin: 0 0 10px }
 dialog .error { overflow-wrap: anywhere; margin-bottom: 0 }
 dialog .primary { margin-top: 24px }
 .close { position: absolute; right: 16px; top: 16px; height: 32px; width: 32px; color: var(--subtle) }
-.again { margin: 18px auto 0; color: var(--blue) }
+.again { margin: 18px auto 0; color: var(--accent-text) }
 .success { display: grid; place-items: center; width: 46px; height: 46px; background: #e0f9ee; border-radius: 50%; margin-bottom: 18px }
 
 @media (max-width: 1230px) {
@@ -345,7 +350,7 @@ dialog .primary { margin-top: 24px }
   .connect { height: 36px; padding: 0 11px; gap: 7px }
   nav { display: flex; height: 46px; border-bottom: 1px solid var(--line) }
   nav button { width: 50%; font-weight: 550; color: var(--subtle); font-size: 13px }
-  nav .selected { color: var(--blue); box-shadow: inset 0 -2px var(--blue) }
+  nav .selected { color: var(--accent-text); box-shadow: inset 0 -3px var(--primary-pressed) }
   main { height: calc(100dvh - var(--head) - 46px); display: block }
   .editor, .preview { height: 100% }
   .content { padding: 25px 0 }
@@ -374,7 +379,7 @@ dialog .primary { margin-top: 24px }
   .account a span { max-width: 24vw }
   .demo { font-size: 0; gap: 0 }
   .demo i { display: none }
-  .account:has(.demo)::before { content: 'Demo'; font-size: 10px; font-weight: 600; color: #825314; background: #fff3d8; padding: 3px 5px; border-radius: 5px }
+  .account:has(.demo)::before { content: 'Demo'; font-size: 10px; font-weight: 600; color: var(--accent-text); background: var(--accent-bg); padding: 3px 5px; border-radius: 5px }
   .account { gap: 7px }
   .demo { display: none }
   .connect { font-size: 11.5px; padding-inline: 9px }
