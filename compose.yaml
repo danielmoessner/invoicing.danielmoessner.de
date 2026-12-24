@@ -1,0 +1,18 @@
+name: faktura
+services:
+  app:
+    image: faktura:server
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18084:8080"
+    environment:
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in .env}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:?Set GOOGLE_API_KEY in .env}
+      GOOGLE_PROJECT_NUMBER: ${GOOGLE_PROJECT_NUMBER:?Set GOOGLE_PROJECT_NUMBER in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ | grep -q '<title>Faktura' && wget -qO- http://127.0.0.1:8080/config.json | grep -q 'clientId'"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

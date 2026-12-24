@@ -2,6 +2,38 @@
 
 A German invoice editor for one private Google spreadsheet. The browser builds the A4 PDF, including a fixed header logo. One nginx container serves static files. No database, persistent volume, service account, backend login or background sync is needed.
 
+## Deploy to invoicing.danielmoessner.de
+
+The default installer targets **invoicing.danielmoessner.de** on a Debian or Ubuntu host. It runs one app container on `127.0.0.1:18084` behind the host's Nginx. Nginx redirects HTTP to HTTPS and asks for a site password before serving the app, including `/config.json`. Google sign-in still controls access to the private spreadsheet.
+
+Before deploying, point the domain's DNS at the server. Check any IPv6 record too. Allow incoming TCP ports 80 and 443. Use an account with Docker access and sudo privileges. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/) and make sure Nginx is running, loads `/etc/nginx/conf.d/*.conf` and uses the `www-data` group. If you already have Certbot, keep your current installation and make sure the Nginx plugin is available. For a Debian or Ubuntu host using apt, the other packages are available with this command.
+
+```sh
+sudo apt install git nginx certbot python3-certbot-nginx apache2-utils curl
+```
+
+Register `https://invoicing.danielmoessner.de` as an authorized JavaScript origin for the Google web client. For the restricted Google Picker browser key allow `https://invoicing.danielmoessner.de/*` and `https://docs.google.com/*`. Keep your development origin if you use it too.
+
+Run on the server from a directory outside the web root.
+
+```sh
+git clone https://github.com/danielmoessner/invoicing.danielmoessner.de.git &&
+cd invoicing.danielmoessner.de &&
+./deploy.sh
+```
+
+On first run the script asks for the OAuth web client ID, the restricted browser API key and the numeric Google Cloud project number. It writes them to a Git-ignored `.env` readable by the owner. You can also prepare this file from [.env.example](.env.example). These values are visible to signed-in site visitors. Never supply an OAuth client secret, service account key or access token.
+
+The script builds and tests the app, starts it with a restart policy and waits for a successful health check. Set a separate site password for the username `faktura` when prompted. Certbot may ask for registration details. The script installs [one site](deploy/host-nginx.conf) under `/etc/nginx/conf.d/`, tests Nginx, reloads it and checks for HTTP 401 on the HTTPS config endpoint. It stops if it finds a different configuration for this domain. Check [Certbot renewal](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates) on the host.
+
+To update an existing checkout, run the following in the project directory.
+
+```sh
+git pull --ff-only && ./deploy.sh
+```
+
+For another domain or a proxy you already manage, run `./deploy.sh app`. This only starts or updates the app container. Route your own authenticated HTTPS proxy to `http://127.0.0.1:18084`. Use `docker compose ps` and `docker compose logs app` to troubleshoot.
+
 ## Run locally
 
 Try the demo without Google credentials. Its PDFs are marked **MUSTER**. Connecting a sheet starts a new blank invoice.
@@ -11,7 +43,7 @@ docker build -t faktura:local .
 docker run --rm -p 127.0.0.1:18084:8080 faktura:local
 ```
 
-Open [localhost:18084](http://localhost:18084). For another host, build the image there or target its CPU architecture. Serve the container behind HTTPS on a real domain. Stick to HTTP only on localhost.
+Open [localhost:18084](http://localhost:18084). Stop the demo before starting another instance on the same port.
 
 ## Connect your Google Sheet
 
@@ -19,12 +51,7 @@ Open [localhost:18084](http://localhost:18084). For another host, build the imag
 2. **Create a dedicated [Google Cloud project](https://console.cloud.google.com/projectcreate).** Enable [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com). Copy the numeric project number from the project dashboard.
 3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, such as `http://localhost:18084` or `https://invoices.example.com`. Copy the client ID. This popup flow needs no redirect handler.
 4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
-5. Copy `.env.example` to `.env` and fill in the three values. Stop the demo container before starting the configured one on the same port.
-
-```sh
-docker run -d --name faktura --restart unless-stopped \
-  --env-file .env -p 127.0.0.1:18084:8080 faktura:local
-```
+5. Run `./deploy.sh app` for local Docker use or follow the deployment steps above for HTTPS.
 
 Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID, set the tab names and column letters for each group, then click **Tabelle verbinden**. You can also leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. A link identifies the file and cannot grant permission by itself.
 
@@ -51,7 +78,7 @@ While connected, use **Datenquellen → Datenquellen übernehmen** to load a dif
 | Absenderdaten | Feld | A | `settingsKeyColumn` |
 | Absenderdaten | Wert | B | `settingsValueColumn` |
 
-Faktura remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. The same browser profile and app address will prefill these values after reload or disconnect. Google may ask you to sign in again. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
+Faktura remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. The same browser profile and app address will prefill these values after reload or disconnect. A new hostname, including a move from localhost to HTTPS, needs a one-time setup. Google may ask you to sign in again. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
 
 To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
 
