@@ -1,0 +1,167 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { defaultSources } from '../src/sources.ts'
+import { configuredSources, connectSheet, forgetSources, loadSources, saveSources, spreadsheetId } from '../src/google.ts'
+
+const config = { clientId: 'test', apiKey: 'key', projectNumber: '123' }
+const link = 'https://docs.google.com/spreadsheets/d/book_01-xy/edit?gid=3#gid=3'
+
+test('remember only the selected ID and validated sources, then forget them', t => {
+  const saved = new Map<string, string>()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => saved.get(key),
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  assert.equal(loadSources(), undefined)
+  const mapping = { ...defaultSources, customerSheet: 'Contacts', invoiceSheet: 'Ledger', invoiceColumn: 'G',
+    customerNumberColumn: '', settingsValueColumn: 'D', receiptColumn: 'Q' }
+  const extra = { ...mapping, token: 'private', customers: ['private'], apiKey: 'secret' }
+  saveSources(spreadsheetId(link)!, extra)
+  assert.equal(saved.size, 1)
+  const [key, raw] = [...saved][0]
+  assert.deepEqual(JSON.parse(raw), { id: 'book_01-xy', sources: mapping })
+  assert.deepEqual(loadSources(), { link: link.split('?')[0], sources: mapping })
+  assert.throws(() => saveSources('book_02', { ...mapping, invoiceColumn: '2' }))
+  assert.equal(saved.get(key), raw)
+  saveSources('book_02', defaultSources)
+  assert.equal(saved.size, 1)
+  assert.equal(loadSources()?.link, 'https://docs.google.com/spreadsheets/d/book_02/edit')
+  saved.set(key, 'bad data')
+  assert.equal(loadSources(), undefined)
+  saved.set(key, JSON.stringify({ id: 'invalid/id', sources: mapping }))
+  assert.equal(loadSources(), undefined)
+  forgetSources()
+  assert.equal(saved.size, 0)
+})
+
+test('accept a spreadsheet ID or a native Google Sheets link', () => {
+  assert.equal(spreadsheetId(''), undefined)
+  assert.equal(spreadsheetId(link), 'book_01-xy')
+  assert.equal(spreadsheetId(' 1actual_long-id123456789 '), '1actual_long-id123456789')
+  assert.equal(spreadsheetId(' https://docs.google.com/spreadsheets/u/1/d/example/edit '), 'example')
+  for (const invalid of ['https://other.example/spreadsheets/d/book', 'file:///tmp/test',
+    'https://docs.google.com/spreadsheets/d/e/public/pubhtml', 'https://docs.google.com/spreadsheets/d/..'])
+    assert.throws(() => spreadsheetId(invalid))
+})
+
+function googleLogin(t: import('node:test').TestContext, picker?: object) {
+  const oauth2 = {
+    initTokenClient(options: google.accounts.oauth2.TokenClientConfig) {
+      assert.equal(options.scope, 'https://www.googleapis.com/auth/drive.file')
+      assert.equal(options.include_granted_scopes, false)
+      return { requestAccessToken() {
+        options.callback({ access_token: 'test', expires_in: '3600' } as google.accounts.oauth2.TokenResponse)
+      } }
+    },
+    hasGrantedAllScopes: () => true,
+  }
+  Object.assign(globalThis, { google: { accounts: { oauth2 }, picker }, window: new EventTarget() })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'google')
+    Reflect.deleteProperty(globalThis, 'window')
+  })
+}
+
+function sheetResponse() {
+  const tabs = {
+    Kunden: [['Name', 'Straße', 'PLZ', 'Ort', 'E-Mail']],
+    Rechnungen: [['Rechnungsnummer'], ['388']],
+    Einstellungen: Object.entries({
+      Name: 'Firma', Straße: 'Weg 1', PLZ: '10115', Ort: 'Berlin', 'USt-ID': 'DE000000000',
+      'E-Mail': 'test@example.org', Bank: 'Bank', IBAN: 'DE00', Kontoinhaber: 'Firma', Zahlungsziel: '10',
+    }),
+  }
+  const sheets = Object.entries(tabs).map(([title, rows], sheetId) => ({
+    properties: { title, sheetId },
+    data: [{ rowData: rows.map(row => ({ values: row.map(formattedValue => ({ formattedValue })) })) }],
+  }))
+  return Response.json({ properties: { title: 'Faktura' }, sheets })
+}
+
+test('an authorized sheet opens by link without loading the embedded picker or writing', async t => {
+  googleLogin(t)
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(new URL(url).pathname, '/v4/spreadsheets/book_01-xy')
+    assert.equal(init.method ?? 'GET', 'GET')
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test')
+    return sheetResponse()
+  })
+  const connection = await connectSheet(config, link)
+  assert.equal(connection?.book.next, 389)
+  assert.equal(connection?.session.id, 'book_01-xy')
+  assert.equal(mock.mock.callCount(), 1)
+})
+
+test('deployment defaults identify the spreadsheet and ranges, and can be overridden', async t => {
+  googleLogin(t)
+  const defaults = { ...config, spreadsheetId: '1actual_long-id123456789', invoiceSheet: 'Belege', invoiceColumn: 'f' }
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const request = new URL(url)
+    if (request.pathname.endsWith('/book_01-xy')) return sheetResponse()
+    assert.equal(request.pathname, '/v4/spreadsheets/1actual_long-id123456789')
+    assert.equal(request.searchParams.getAll('ranges')[1], "'Belege'!F:F")
+    const response = await sheetResponse().json()
+    response.sheets[1].properties.title = 'Belege'
+    response.sheets[1].data[0].startColumn = 5
+    return Response.json(response)
+  })
+  const first = await connectSheet(defaults)
+  assert.equal(first?.book.target.column, 5)
+  assert.equal(first?.book.next, 389)
+  const second = await connectSheet(defaults, link, {
+    ...defaultSources,
+  })
+  assert.equal(second?.session.id, 'book_01-xy')
+  assert.equal(second?.book.target.column, 0)
+})
+
+test('a disabled Sheets API is reported instead of requesting the same grant again', async t => {
+  googleLogin(t)
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    error: { details: [{ reason: 'SERVICE_DISABLED' }] },
+  }, { status: 403 }))
+  await assert.rejects(connectSheet(config, link), /deaktiviert/)
+})
+
+test('recover a missing picker callback after the popup grants access to the requested file', async t => {
+  let disposed = false
+  let requested = ''
+  class Picker {
+    setMimeTypes() { return this }
+    setMode() { return this }
+    setFileIds(id: string) { requested = id }
+    setAppId() { return this }
+    setDeveloperKey() { return this }
+    setOAuthToken() { return this }
+    setLocale() { return this }
+    setTitle() { return this }
+    setSelectableMimeTypes() { return this }
+    addView() { return this }
+    setCallback() { return this }
+    build() { return this }
+    setVisible() { window.dispatchEvent(new Event('focus')) }
+    dispose() { disposed = true }
+  }
+  googleLogin(t, { PickerBuilder: Picker, DocsView: Picker, ViewId: {}, DocsViewMode: {} })
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => ++calls === 1
+    ? Response.json({}, { status: 404 }) : sheetResponse())
+  const connection = await connectSheet(config, link)
+  assert.equal(requested, 'book_01-xy')
+  assert.equal(connection?.book.title, 'Faktura')
+  assert.equal(calls, 2)
+  assert.ok(disposed)
+})
+
+test('use the configured column letters and never put Google credentials into the source map', () => {
+  const sources = configuredSources({
+    ...config, nameColumn: 'Y', customerNumberColumn: '', settingsValueColumn: 'F', receiptColumn: 'Q',
+  })
+  assert.deepEqual(sources, { ...defaultSources, nameColumn: 'Y', customerNumberColumn: '', settingsValueColumn: 'F', receiptColumn: 'Q' })
+})

@@ -1,0 +1,27 @@
+{
+  "name": "faktura",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@expo-google-fonts/open-sans": "^0.4.2",
+    "@fontsource-variable/inter": "^5.3.2",
+    "jspdf": "^4.2.1",
+    "lucide-preact": "^1.96.0",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/gapi": "^0.0.47",
+    "@types/google.accounts": "^0.0.18",
+    "@types/google.picker": "^0.0.52",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

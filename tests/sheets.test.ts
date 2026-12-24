@@ -1,0 +1,240 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { defaultSources, sourceRanges, validateSources } from '../src/sources.ts'
+import { readCustomers, readLedger, readSender, readWorkbook, reserve, reservationBatch } from '../src/sheets.ts'
+
+const customers = [
+  ['customer name', 'street', 'zipcode', 'city', 'email'],
+  ['Müller', 'Weg 2', '04109', 'Leipzig', 'test@example.org'],
+]
+const settings = [
+  ['Name', 'Beispiel GmbH'], ['Straße', 'Weg 4'], ['Ort', 'Leipzig'], ['PLZ', '04109'],
+  ['USt-ID', 'DE000000000'], ['Kontoinhaber', 'Beispiel'], ['E-Mail', 'test@example.org'],
+  ['IBAN', 'DE00'], ['Bank', 'Beispiel'], ['Zahlungsziel', '10'],
+]
+
+test('support English and German column names, ZIP text and optional customer number', () => {
+  const customer = readCustomers(customers)[0]
+  assert.equal(customer.zip, '04109')
+  assert.equal(customer.name, 'Müller')
+  assert.equal(customer.number, '')
+  assert.deepEqual(readCustomers([['Person', 'Adresse', 'Code', 'Stadt', 'Postfach'], [], customers[1]]), [customer])
+  assert.throws(() => readCustomers([['Name']]))
+  assert.throws(() => readSender(settings.slice(0, -1)))
+})
+
+test('use the maximum across the entire column regardless of sorting, gaps and padding', () => {
+  const header = ['Rechnungsnummer', 'Vorgang']
+  assert.equal(readLedger([header]).next, 1)
+  assert.equal(readLedger([header, ['00388'], [], ['3'], ['00201']]).next, 389)
+  assert.equal(readLedger([header, ['00388'], ['388']]).next, 389)
+  assert.equal(readLedger([header, ['Re-001'], ['2.5'], ['-1'], ['#N/A']]).next, 1)
+  assert.throws(() => readLedger([header, ['999999999']]), /ausgeschöpft/)
+  assert.equal(readLedger([['Beleg-Nr.'], ['123']]).next, 124)
+  assert.throws(() => readLedger([['388']]), /A1/)
+})
+
+test('duplicate and invalid cashflow rows do not change the maximum or hide receipts', () => {
+  const rows = Array.from({ length: 166 }, () => [] as string[])
+  rows[0] = ['Beleg', 'Vorgang']
+  rows[1] = ['400', 'first']
+  rows.push(['00399'], ['00400', 'second'], ['400'], ['text'], ['9.5'], ['200'])
+  const result = readLedger(rows, { ...defaultSources, invoiceSheet: 'Cashflow', invoiceColumn: 'G' })
+  assert.equal(result.next, 401)
+  assert.deepEqual(result.receipts.get(400), new Set(['first', 'second']))
+  assert.equal(readLedger([...rows, ['450']]).next, 451)
+})
+
+test('simultaneous attempts use the same unique metadata ID and distinct receipts', () => {
+  const target = { sheetId: 7, column: 0, receiptColumn: 1 }
+  const a = reservationBatch({ number: 389, request: 'a', target })
+  const b = reservationBatch({ number: 389, request: 'b', target })
+  const c = reservationBatch({ number: 390, request: 'c', target })
+  assert.deepEqual(a.requests[0], b.requests[0])
+  assert.notDeepEqual(a.requests[3], b.requests[3])
+  assert.notDeepEqual(b.requests[0], c.requests[0])
+})
+
+function sheet(title: string, sheetId: number, rows: string[][], startColumn = 0) {
+  return { properties: { title, sheetId }, data: [{ startColumn, rowData: rows.map(row => ({
+    values: row.map(formattedValue => ({ formattedValue })),
+  })) }] }
+}
+
+test('read only selected ranges and send only a number and receipt to the invoice tab', async t => {
+  const sheets = [sheet('Rechnungen', 42, [['Rechnungsnummer', 'Vorgang'], ['388']]),
+    sheet('Kunden', 0, customers), sheet('Einstellungen', 14, settings)]
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer mock')
+    if (options.method === 'POST') {
+      assert.equal(url, 'https://sheets.googleapis.com/v4/spreadsheets/selected:batchUpdate')
+      const body = JSON.parse(String(options.body))
+      assert.equal(body.requests.length, 4)
+      assert.equal(body.requests[0].createDeveloperMetadata.developerMetadata.metadataId, 1000000389)
+      assert.deepEqual(body.requests[1].insertDimension, {
+        range: { sheetId: 42, dimension: 'ROWS', startIndex: 1, endIndex: 2 },
+        inheritFromBefore: false,
+      })
+      const writes = body.requests.slice(2).map((r: { updateCells: object }) => r.updateCells)
+      assert.deepEqual(writes, [
+        { start: { sheetId: 42, rowIndex: 1, columnIndex: 0 }, fields: 'userEnteredValue',
+          rows: [{ values: [{ userEnteredValue: { numberValue: 389 } }] }] },
+        { start: { sheetId: 42, rowIndex: 1, columnIndex: 1 }, fields: 'userEnteredValue',
+          rows: [{ values: [{ userEnteredValue: { stringValue: 'receipt' } }] }] },
+      ])
+      return Response.json({})
+    }
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'), ["'Kunden'!A:F", "'Rechnungen'!A:B", "'Einstellungen'!A:B"])
+    return Response.json({ properties: { title: 'Test' }, sheets })
+  })
+  const book = await readWorkbook('selected', 'mock', { ...defaultSources, receiptColumn: 'B' })
+  assert.equal(book.customers[0].zip, '04109')
+  assert.equal(book.sender.paymentDays, 10)
+  await reserve('selected', 'mock', { number: book.next, target: book.target, request: 'receipt' })
+  assert.equal(mock.mock.callCount(), 2)
+})
+
+test('custom sources survive reload and an uncertain write in a multi-letter column', async t => {
+  const sources = {
+    ...defaultSources, customerSheet: "O'Brien", settingsSheet: 'Firma', invoiceSheet: 'Jahr 2026', invoiceColumn: ' aa ',
+  }
+  const invoices = sheet('Jahr 2026', 43, [['Invoice Number'], ['00399'], ['384']], 26)
+  const sheets = [sheet("O'Brien", 0, customers), sheet('Firma', 14, settings), invoices]
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    if (options.method === 'POST') {
+      const { requests } = JSON.parse(String(options.body))
+      assert.equal(requests.length, 3)
+      const { updateCells } = requests[2]
+      assert.deepEqual(updateCells.start, { sheetId: 43, rowIndex: 1, columnIndex: 26 })
+      assert.equal(updateCells.fields, 'userEnteredValue,note')
+      const [cell] = updateCells.rows[0].values
+      assert.equal(cell.userEnteredValue.numberValue, 400)
+      const rows = invoices.data[0].rowData
+      rows.splice(requests[1].insertDimension.range.startIndex, 0,
+        { values: [{ ...cell, formattedValue: String(cell.userEnteredValue.numberValue) }] })
+      assert.deepEqual(rows.map(row => row.values[0].formattedValue), ['Invoice Number', '400', '00399', '384'])
+      throw new Error('lost response')
+    }
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'), ["'O''Brien'!A:F", "'Jahr 2026'!AA:AA", "'Firma'!A:B"])
+    return Response.json({ properties: { title: 'Test' }, sheets })
+  })
+  const book = await readWorkbook('selected', 'mock', sources)
+  assert.equal(book.customers[0].name, 'Müller')
+  assert.equal(book.sources.invoiceColumn, 'AA')
+  assert.equal(book.next, 400)
+  await assert.rejects(reserve('selected', 'mock', { number: book.next, target: book.target, request: 'mine' }), /lost response/)
+  const refreshed = await readWorkbook('selected', 'mock', book.sources)
+  assert.equal(refreshed.next, 401)
+  assert.ok(refreshed.receipts.get(book.next)?.has('mine'))
+})
+
+test('sharing a tab keeps neighbouring customer fields out of invoice reads and writes', async t => {
+  const sources = {
+    ...defaultSources, invoiceSheet: 'Kunden', invoiceColumn: 'B', streetColumn: 'C',
+    zipColumn: 'D', cityColumn: 'E', emailColumn: 'F', customerNumberColumn: '',
+  }
+  const rows = [
+    ['Person', 'Beleg', ...customers[0].slice(1)],
+    [customers[1][0], '6', ...customers[1].slice(1)],
+    [customers[1][0], '', ...customers[1].slice(1)],
+    ['', '12'],
+  ]
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const sheets = [sheet('Kunden', 0, rows), sheet('Einstellungen', 14, settings)]
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'), ["'Kunden'!A:F", "'Einstellungen'!A:B"])
+    return Response.json({ properties: { title: 'Test' }, sheets })
+  })
+  const book = await readWorkbook('selected', 'mock', sources)
+  assert.equal(book.customers.length, 2)
+  assert.equal(book.customers[1].city, 'Leipzig')
+  assert.equal(book.next, 13)
+  assert.equal(book.receipts.has(6), false)
+  const batch = reservationBatch({ number: book.next, target: book.target, request: 'mine' })
+  const insert = batch.requests[1].insertDimension!
+  assert.deepEqual(insert.range, { sheetId: 0, dimension: 'ROWS', startIndex: 1, endIndex: 2 })
+  const write = batch.requests[2].updateCells!
+  assert.deepEqual(write.start, { sheetId: 0, rowIndex: 1, columnIndex: 1 })
+  assert.deepEqual(write.rows[0].values, [{ userEnteredValue: { numberValue: 13 }, note: 'Faktura: mine' }])
+  const prior = rows.slice()
+  rows.splice(insert.range.startIndex, 0, Array(rows[0].length).fill(''))
+  rows[write.start.rowIndex][write.start.columnIndex] = '13'
+  assert.deepEqual([rows[0], ...rows.slice(2)], prior)
+  const updated = await readWorkbook('selected', 'mock', sources)
+  assert.deepEqual(updated.customers, book.customers)
+  assert.equal(updated.next, 14)
+})
+
+test('only use column B for receipts when explicitly reserved', async t => {
+  const invoices = sheet('Rechnungen', 42, [['Rechnungsnummer', 'Adresse'], ['12', 'Weg 1'], ['', 'Weg 2']])
+  const sheets = [invoices, sheet('Kunden', 0, customers), sheet('Einstellungen', 14, settings)]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ properties: { title: 'Test' }, sheets }))
+  const book = await readWorkbook('selected', 'mock')
+  assert.equal(book.next, 13)
+  assert.equal(book.target.receiptColumn, null)
+  assert.equal(book.receipts.has(12), false)
+})
+
+test('bad sources fail before requesting Google data and wrong headers identify the cell', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  for (const patch of [{ invoiceColumn: 'A:B' }, { invoiceColumn: '2' }, { customerSheet: ' ' }, { invoiceSheet: 'Einstellungen' }])
+    await assert.rejects(readWorkbook('selected', 'mock', { ...defaultSources, ...patch }))
+  assert.equal(mock.mock.callCount(), 0)
+  assert.throws(() => readLedger([['']], { ...defaultSources, invoiceSheet: 'Belege', invoiceColumn: 'F' }), /Belege.*F1/)
+})
+
+test('arbitrary headings and sparse grids map each customer, sender and invoice column by letter', async t => {
+  const sources = {
+    ...defaultSources,
+    nameColumn: 'd', streetColumn: ' aA ', zipColumn: 'C', cityColumn: 'E', emailColumn: 'K', customerNumberColumn: 'A',
+    invoiceColumn: 'G', receiptColumn: 'B', settingsKeyColumn: 'H', settingsValueColumn: 'D',
+  }
+  function grid(startColumn: number, ...rows: string[][]) {
+    return sheet('', 0, rows, startColumn).data[0]
+  }
+  const tabs = [
+    { properties: { title: 'Kunden', sheetId: 2 }, data: [
+      grid(26, ['Weg'], ['Beispielstraße 11']),
+      grid(2, ['Code', 'Person', 'Gemeinde'], ['01234', 'Test GmbH', 'Dresden']),
+      grid(0, ['ID'], ['003']), grid(10, ['Postfach'], ['x@example.org']),
+    ] },
+    { properties: { title: 'Einstellungen', sheetId: 3 }, data: [
+      grid(7, ...settings.map(([key]) => [key])), grid(3, ...settings.map(([, value]) => [value])),
+    ] },
+    { properties: { title: 'Rechnungen', sheetId: 9 }, data: [
+      grid(6, ['Beleg'], ['786'], [], ['00012']), grid(1, ['Token'], ['previous']),
+    ] },
+  ]
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'), [
+      "'Kunden'!A:A", "'Kunden'!C:E", "'Kunden'!K:K", "'Kunden'!AA:AA",
+      "'Rechnungen'!B:B", "'Rechnungen'!G:G", "'Einstellungen'!D:D", "'Einstellungen'!H:H",
+    ])
+    return Response.json({ properties: { title: 'Test' }, sheets: tabs })
+  })
+  const book = await readWorkbook('selected', 'mock', sources)
+  assert.deepEqual(book.customers, [{
+    name: 'Test GmbH', street: 'Beispielstraße 11', zip: '01234', city: 'Dresden', email: 'x@example.org', number: '003',
+  }])
+  assert.deepEqual(book.sender, readSender(settings))
+  assert.equal(book.next, 787)
+  assert.ok(book.receipts.get(786)?.has('previous'))
+  const { requests } = reservationBatch({ number: book.next, target: book.target, request: 'mine' })
+  const number = requests[2].updateCells!
+  const receipt = requests[3].updateCells!
+  assert.deepEqual(number.start, { sheetId: 9, rowIndex: 1, columnIndex: 6 })
+  assert.deepEqual(receipt.start, { sheetId: 9, rowIndex: 1, columnIndex: 1 })
+  assert.deepEqual(number.rows[0].values.map(cell => cell.userEnteredValue), [{ numberValue: 787 }])
+  assert.deepEqual(receipt.rows[0].values.map(cell => cell.userEnteredValue), [{ stringValue: 'mine' }])
+})
+
+test('require letters and reject collisions, including shared tabs and optional fields', () => {
+  for (const patch of [
+    { nameColumn: '' }, { emailColumn: 'DD4' }, { streetColumn: ' z:z ' }, { zipColumn: 'd' },
+    { invoiceSheet: 'Kunden', invoiceColumn: 'f' }, { receiptColumn: 'A' },
+    { settingsKeyColumn: 'b' }, { settingsValueColumn: '' }, { customerNumberColumn: 'D' },
+  ]) assert.throws(() => validateSources({ ...defaultSources, ...patch }))
+  const sources = validateSources({ ...defaultSources, customerNumberColumn: ' ', receiptColumn: '' })
+  assert.deepEqual(sourceRanges(sources), ["'Kunden'!A:E", "'Rechnungen'!A:A", "'Einstellungen'!A:B"])
+  assert.equal(readCustomers([customers[0], [...customers[1], 'ignore']], sources)[0].number, '')
+  assert.throws(() => readCustomers(customers, { ...sources, nameColumn: 'M' }), /Name.*M1/)
+})

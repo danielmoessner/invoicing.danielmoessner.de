@@ -1,0 +1,194 @@
+import type { Customer, Sender } from './invoice.ts'
+import { columnIndex, defaultSources, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
+
+type Rows = string[][]
+type LedgerTarget = { sheetId: number, column: number, receiptColumn: number | null }
+export type Workbook = {
+  title: string
+  sources: Sources
+  customers: Customer[]
+  sender: Sender
+  target: LedgerTarget
+  receipts: Map<number, Set<string>>
+  next: number
+}
+
+function key(label: string) {
+  return label.toLowerCase().replace(/[\s._-]/g, '')
+}
+
+export function readCustomers([header = [], ...rows]: Rows, sources = defaultSources): Customer[] {
+  for (const [field, label] of sourceGroups[0].fields) {
+    const column = sources[field]
+    if (!optionalColumn(field) && !header[columnIndex(column)])
+      throw new Error(`Im Blatt „${sources.customerSheet}“ fehlt die Überschrift für „${label}“ in ${column}1.`)
+  }
+  const name = columnIndex(sources.nameColumn)
+  const street = columnIndex(sources.streetColumn)
+  const zip = columnIndex(sources.zipColumn)
+  const city = columnIndex(sources.cityColumn)
+  const email = columnIndex(sources.emailColumn)
+  const number = columnIndex(sources.customerNumberColumn)
+  return rows.filter(row => row[name]).map(row => ({
+    name: row[name], street: row[street] ?? '', zip: row[zip] ?? '', city: row[city] ?? '',
+    email: row[email] ?? '', number: row[number] ?? '',
+  }))
+}
+
+export function readSender(rows: Rows, sources = defaultSources): Sender {
+  const keyColumn = columnIndex(sources.settingsKeyColumn)
+  const valueColumn = columnIndex(sources.settingsValueColumn)
+  const settings = new Map(rows.map(row => [key(row[keyColumn] ?? ''), row[valueColumn]]))
+  function get(label: string, optional = false) {
+    const value = settings.get(key(label))
+    if (!value && !optional) throw new Error(`Im Blatt „${sources.settingsSheet}“ fehlt „${label}“.`)
+    return value ?? ''
+  }
+  const paymentDays = Number(get('Zahlungsziel'))
+  if (!Number.isInteger(paymentDays) || paymentDays < 1 || paymentDays > 365)
+    throw new Error('Zahlungsziel muss zwischen 1 und 365 Tagen liegen.')
+  return {
+    name: get('Name'), street: get('Straße'), zip: get('PLZ'), city: get('Ort'),
+    email: get('E-Mail'), phone: get('Telefon', true), website: get('Website', true),
+    taxId: get('USt-ID'), bank: get('Bank'), iban: get('IBAN'), bic: get('BIC', true),
+    accountHolder: get('Kontoinhaber'), paymentDays,
+  }
+}
+
+export function readLedger([header = [], ...rows]: Rows, { invoiceSheet, invoiceColumn } = defaultSources) {
+  if (!header[0] || /^\d+$/.test(header[0]))
+    throw new Error(`Im Blatt „${invoiceSheet}“ fehlt eine Überschrift in ${invoiceColumn}1.`)
+  const receipts = new Map<number, Set<string>>()
+  let max = 0
+  for (const [value, request] of rows) {
+    if (!value || !/^\d+$/.test(value)) continue
+    const n = Number(value)
+    if (n > 999999999) continue
+    max = Math.max(max, n)
+    // Repeated cashflow entries must not hide a receipt after a lost reply.
+    if (request) {
+      const entries = receipts.get(n) ?? new Set<string>()
+      entries.add(request)
+      receipts.set(n, entries)
+    }
+  }
+  if (max === 999999999) throw new Error('Der Nummernbereich ist ausgeschöpft.')
+  return { receipts, next: max + 1 }
+}
+
+type Cell = { formattedValue?: string, note?: string }
+type Sheet = {
+  properties: { title: string, sheetId: number }
+  data?: { startColumn?: number, rowData?: { values?: Cell[] }[] }[]
+}
+
+const receiptPrefix = 'Faktura: '
+
+function value(cell?: Cell) {
+  return cell?.formattedValue?.trim() ?? ''
+}
+
+export class ApiError extends Error {
+  status: number
+  needsPicker: boolean
+  constructor(status: number, reason?: string) {
+    const errors: Record<number, string> = {
+      400: 'Bitte die Blattnamen und Spalten in den Datenquellen prüfen.',
+      401: 'Google-Anmeldung abgelaufen. Bitte erneut anmelden.',
+      403: 'Google verweigert den Zugriff. Bitte die Freigabe und Schreibrechte prüfen.',
+      404: 'Die Tabelle wurde nicht gefunden. Bitte erneut verbinden.',
+      429: 'Zu viele Anfragen an Google. Bitte kurz warten und erneut versuchen.',
+    }
+    const disabled = reason === 'SERVICE_DISABLED' || reason === 'accessNotConfigured'
+    super(disabled ? 'Die Google Sheets API ist für dieses Google-Cloud-Projekt deaktiviert. Bitte die API aktivieren.'
+      : errors[status] ?? 'Google Sheets ist nicht erreichbar. Bitte erneut versuchen.')
+    this.status = status
+    this.needsPicker = !disabled && (status === 404 || status === 403)
+  }
+}
+
+export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {
+  const sources = validateSources(input)
+  const query = new URLSearchParams({
+    fields: 'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,note))))',
+  })
+  for (const range of sourceRanges(sources)) query.append('ranges', range)
+  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}?${query}`, {
+    headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: AbortSignal.timeout(20000),
+  })
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}))
+    throw new ApiError(response.status, error?.details?.[0]?.reason ?? error?.errors?.[0]?.reason)
+  }
+  const book: { properties: { title: string }, sheets: Sheet[] } = await response.json()
+  const column = columnIndex(sources.invoiceColumn)
+  const receiptColumn = sources.receiptColumn ? columnIndex(sources.receiptColumn) : null
+  // Google returns one grid per requested range. Reassemble only the mapped
+  // columns by their absolute offsets, even when two groups share a tab.
+  function sheet(title: string) {
+    const tab = book.sheets.find(tab => tab.properties.title === title)
+    if (!tab) throw new Error(`Blatt „${title}“ fehlt.`)
+    const rows: Rows = []
+    const notes = new Map<number, string>()
+    for (const grid of tab.data ?? []) {
+      const start = grid.startColumn ?? 0
+      grid.rowData?.forEach((row, i) => {
+        const cells = rows[i] ??= []
+        row.values?.forEach((cell, j) => {
+          cells[start + j] = value(cell)
+          if (title === sources.invoiceSheet && start + j === column && cell.note?.startsWith(receiptPrefix))
+            notes.set(i, cell.note.slice(receiptPrefix.length))
+        })
+      })
+    }
+    return { sheetId: tab.properties.sheetId, rows, notes }
+  }
+  const customers = sheet(sources.customerSheet)
+  const invoices = sources.invoiceSheet === sources.customerSheet ? customers : sheet(sources.invoiceSheet)
+  const ledgerRows = invoices.rows.map((row, i) => [
+    row[column] ?? '', invoices.notes.get(i) ?? (receiptColumn === null ? '' : row[receiptColumn] ?? ''),
+  ])
+  return {
+    title: book.properties.title, sources,
+    customers: readCustomers(customers.rows, sources),
+    sender: readSender(sheet(sources.settingsSheet).rows, sources),
+    target: { sheetId: invoices.sheetId, column, receiptColumn },
+    ...readLedger(ledgerRows, sources),
+  }
+}
+
+export type Reservation = { number: number, request: string, target: LedgerTarget }
+
+export function reservationBatch({ number, request, target }: Reservation) {
+  const { sheetId, column, receiptColumn } = target
+  const rowIndex = 1 // Zero-based. Leave the header in row 1.
+  function writeCell(columnIndex: number, userEnteredValue: { numberValue: number } | { stringValue: string }, note?: string) {
+    return { updateCells: {
+      start: { sheetId, rowIndex, columnIndex },
+      fields: note ? 'userEnteredValue,note' : 'userEnteredValue',
+      rows: [{ values: [{ userEnteredValue, note }] }],
+    } }
+  }
+  // The number lock, new row and cell writes must succeed or fail together.
+  return { requests: [
+    { createDeveloperMetadata: { developerMetadata: {
+      metadataId: 1000000000 + number, metadataKey: 'nr',
+      location: { spreadsheet: true }, visibility: 'PROJECT',
+    } } },
+    { insertDimension: {
+      range: { sheetId, dimension: 'ROWS', startIndex: rowIndex, endIndex: rowIndex + 1 },
+      inheritFromBefore: false,
+    } },
+    writeCell(column, { numberValue: number }, receiptColumn === null ? receiptPrefix + request : undefined),
+    ...(receiptColumn === null ? [] : [writeCell(receiptColumn, { stringValue: request })]),
+  ] as const }
+}
+
+export async function reserve(id: string, token: string, reservation: Reservation) {
+  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}:batchUpdate`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(reservationBatch(reservation)), signal: AbortSignal.timeout(20000),
+  })
+  if (!response.ok) throw new ApiError(response.status)
+}

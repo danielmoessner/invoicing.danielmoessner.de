@@ -1,0 +1,78 @@
+# Faktura
+
+A German invoice editor for one private Google spreadsheet. The browser builds the A4 PDF, including a fixed header logo. One nginx container serves static files. No database, persistent volume, service account, backend login or background sync is needed.
+
+## Run locally
+
+Try the demo without Google credentials. Its PDFs are marked **MUSTER**. Connecting a sheet starts a new blank invoice.
+
+```sh
+docker build -t faktura:local .
+docker run --rm -p 127.0.0.1:18084:8080 faktura:local
+```
+
+Open [localhost:18084](http://localhost:18084). For another host, build the image there or target its CPU architecture. Serve the container behind HTTPS on a real domain. Stick to HTTP only on localhost.
+
+## Connect your Google Sheet
+
+1. **Prepare the workbook.** Create a private [Google Sheet](https://sheets.google.com) with the layout below or use an existing native spreadsheet. Check the last issued number, sender, payment details and customer rows before invoicing. Keep the file private and give your Google account edit access.
+2. **Create a dedicated [Google Cloud project](https://console.cloud.google.com/projectcreate).** Enable [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com). Copy the numeric project number from the project dashboard.
+3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, such as `http://localhost:18084` or `https://invoices.example.com`. Copy the client ID. This popup flow needs no redirect handler.
+4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
+5. Copy `.env.example` to `.env` and fill in the three values. Stop the demo container before starting the configured one on the same port.
+
+```sh
+docker run -d --name faktura --restart unless-stopped \
+  --env-file .env -p 127.0.0.1:18084:8080 faktura:local
+```
+
+Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID, set the tab names and column letters for each group, then click **Tabelle verbinden**. You can also leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. A link identifies the file and cannot grant permission by itself.
+
+If the embedded picker asks you to sign in again after choosing a file, use the link option. It skips the picker entirely for a workbook already approved for this account and app. When Google still needs permission, the picker shows just that file, and Faktura checks the grant again when the popup returns focus. If a browser blocks the first grant, check the site's [third-party cookie setting in Brave](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing). Keep the spreadsheet private.
+
+Pick an existing customer, specify the dates, and add services with net unit prices. Check the preview and click **PDF herunterladen**. Save the PDF before starting the next invoice. The success window lets you download the same document again without using another number.
+
+## Choose data sources
+
+Enter the exact tab name next to each group and the column letter next to each field. Letters such as `A`, `G` and `AA` work. Put headings in row 1 and customer and invoice data in row 2 onward. You can use your own heading text. The column letters determine which data Faktura reads, so update them if you move a column.
+
+While connected, use **Datenquellen → Datenquellen übernehmen** to load a different mapping in the same file. The draft stays open. If the selected customer no longer matches, select a customer again. The refresh button and the final check before issuing both use this mapping. Verify the destination below the PDF button.
+
+| Group | Column | Default | Local JSON key |
+| --- | --- | --- | --- |
+| Kunden | Name | A | `nameColumn` |
+| Kunden | Straße | B | `streetColumn` |
+| Kunden | PLZ | C | `zipColumn` |
+| Kunden | Ort | D | `cityColumn` |
+| Kunden | E-Mail | E | `emailColumn` |
+| Kunden | Kundennummer (optional) | F | `customerNumberColumn` |
+| Rechnungen | Rechnungsnummer | A | `invoiceColumn` |
+| Rechnungen | Vorgangs-ID (optional) | Empty | `receiptColumn` |
+| Absenderdaten | Feld | A | `settingsKeyColumn` |
+| Absenderdaten | Wert | B | `settingsValueColumn` |
+
+Faktura remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. The same browser profile and app address will prefill these values after reload or disconnect. Google may ask you to sign in again. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
+
+To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
+
+## Workbook format
+
+- **Kunden** reads the selected columns. Format postal codes and customer numbers as plain text to keep leading zeros. Email values can be blank. Clear the customer number field if you have no such column.
+- **Rechnungen** inserts a full row directly below the header on each new invoice. The number goes into the selected column in row 2. All existing data rows shift down by one, including any customer rows on a shared tab. Customers and invoices can share a tab if they use different columns. Rows without a name are ignored by the customer list.
+- **Einstellungen** uses a separate tab with one setting per row. Enter the setting name in the **Feld** column and its content in the **Wert** column. For example, put `Zahlungsziel` and `10` on the same row.
+
+Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank**, **IBAN**, **Kontoinhaber** and **Zahlungsziel** (whole days from 1 to 365). **Telefon**, **Website** and **BIC** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
+
+### Numbering and privacy
+
+- The editor uses the largest valid invoice number below the header plus one. Repeated numbers, blank cells and nonnumeric entries do not change the maximum. Use whole numbers up to 999999999, with optional leading zeros. If no valid number is present, numbering starts at 00001. The editor checks the same column again before issuing.
+- Keep previously issued numbers in the ledger. Use one issuing system for this sequence. A [Sheets batch](https://developers.google.com/workspace/sheets/api/guides/batch) reserves a [unique metadata ID](https://developers.google.com/workspace/sheets/api/guides/metadata), inserts the row and writes the cells together, so concurrent app requests for the same number conflict. Manual changes or other invoicing tools cannot participate in this check. Each number uses two characters of the spreadsheet metadata quota.
+- A random receipt lets the app check a lost network reply. Choose a dedicated **Vorgangs-ID** column to record it there, for example B. Leave it blank to attach a note to the number cell instead. Leave the tab open and retry with the same button. If the tab has closed, check the ledger and your downloads before issuing again. The workbook contains no PDF archive.
+- [Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker) grants [per-file access](https://developers.google.com/workspace/sheets/api/scopes). This covers the full selected spreadsheet, including its tabs. Google can retain grants to files you selected previously. This app talks only to the selected file. Use a dedicated workbook and project. Disconnecting clears the local session. Remove the app in [Google Account connections](https://myaccount.google.com/connections) to revoke Google’s grant.
+- The [short-lived access token](https://developers.google.com/identity/oauth2/web/guides/use-token-model), customer data and draft stay in tab memory. Reloading discards them. Google may reuse your existing login. The web server receives no invoice contents. The logo and demo data are public assets. Keep the private workbook outside the served files.
+
+## Development
+
+Use Node.js 24 or newer. Run `npm ci`, `npm test`, `npm run build` and `npm run dev`. For Google login in development, copy [config.example.json](config.example.json) to `public/config.json` and enter `clientId`, `apiKey` and `projectNumber` as strings. Register the exact development origin as well. The Docker build excludes that file and uses the environment variables at startup. A local Vite build copies everything in `public/` to `dist/`. Keep both your local config and `dist/` out of Git.
+
+`src/invoice.ts` handles calculations. `src/layout.ts` is the shared page plan for the SVG preview and PDF. `src/google.ts` handles sign-in and file selection. `src/sources.ts` defines the mapping fields, validates letters and groups adjacent columns. `src/sheets.ts` reads the selected ranges and reserves numbers.
