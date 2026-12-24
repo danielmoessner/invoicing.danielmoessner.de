@@ -43,8 +43,9 @@ if [ ! -f .env ] && [ -z "${GOOGLE_CLIENT_ID:-}${GOOGLE_API_KEY:-}${GOOGLE_PROJE
   )
 fi
 
+export APP_IMAGE=faktura:server
 docker compose config --quiet
-docker build --tag faktura:server .
+docker build --tag "$APP_IMAGE" .
 docker compose up --detach --wait --wait-timeout 90
 printf 'Faktura is healthy at http://%s\n' "$(docker compose port app 8080)"
 if [ "${1:-}" != app ]; then

@@ -4,6 +4,7 @@ dist/
 .env.*
 !.env.example
 public/config.json
+compose.production.yaml
 *.key
 *.pem
 *.p12

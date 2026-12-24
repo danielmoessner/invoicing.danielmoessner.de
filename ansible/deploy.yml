@@ -1,0 +1,77 @@
+---
+- name: Deploy Faktura
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    app_dir: "{{ lookup('ansible.builtin.env', 'DEPLOY_REMOTE_DIR') }}"
+    image: "{{ lookup('ansible.builtin.env', 'APP_IMAGE') }}"
+  tasks:
+    - name: Require an invoicing image pinned to the build digest
+      ansible.builtin.assert:
+        that:
+          - app_dir is match('^/.+')
+          - image is match('^ghcr\.io/danielmoessner/invoicing\.danielmoessner\.de@sha256:[0-9a-f]{64}$')
+
+    - name: Check for the server's Google settings without reading them
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.env"
+        get_checksum: false
+        get_mime: false
+      register: settings
+
+    - name: Require the initial server setup
+      ansible.builtin.assert:
+        that: settings.stat.isreg | default(false)
+        fail_msg: "Run ./deploy.sh once in DEPLOY_REMOTE_DIR on the server to create .env first."
+
+    - name: Confirm the HTTPS site already requires a password
+      ansible.builtin.uri:
+        url: https://invoicing.danielmoessner.de/config.json
+        status_code: 401
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+      no_log: true
+
+    - name: Create a temporary Docker login directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: docker_config
+
+    - name: Pull from GitHub Container Registry
+      environment:
+        DOCKER_CONFIG: "{{ docker_config.path }}"
+      block:
+        - name: Log in with the job's short-lived read token
+          ansible.builtin.command:
+            argv:
+              - docker
+              - login
+              - ghcr.io
+              - --username
+              - "{{ lookup('ansible.builtin.env', 'GITHUB_ACTOR') }}"
+              - --password-stdin
+            stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+          no_log: true
+
+        - name: Pull the tested image
+          ansible.builtin.command: docker pull {{ image }}
+      always:
+        - name: Remove temporary registry credentials
+          ansible.builtin.file:
+            path: "{{ docker_config.path }}"
+            state: absent
+
+    - name: Install Compose separately from any Git checkout
+      ansible.builtin.copy:
+        src: ../compose.yaml
+        dest: "{{ app_dir }}/compose.production.yaml"
+        mode: "0644"
+
+    - name: Update the app and wait for its health check
+      ansible.builtin.command: docker compose -f compose.production.yaml up --detach --wait --wait-timeout 90
+      args:
+        chdir: "{{ app_dir }}"
+      environment:
+        APP_IMAGE: "{{ image }}"
