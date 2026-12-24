@@ -4,13 +4,13 @@ A German invoice editor for one private Google spreadsheet. The browser builds t
 
 ## Deploy to invoicing.danielmoessner.de
 
-The [deployment workflow](.github/workflows/deployment-stage.yml) follows the Finance and Goals setup. GitHub builds the Docker image. [Ansible](ansible/deploy.yml) pulls the exact tested image on the server and starts it with Docker Compose. The server keeps its Google configuration and site password across deployments.
+The [deployment workflow](.github/workflows/deployment-stage.yml) follows the Finance and Goals setup. GitHub builds the Docker image. [Ansible](ansible/deploy.yml) pulls the exact tested image on the server and starts it with Docker Compose. The server keeps its Google configuration across deployments. The editor and `/config.json` are public over HTTPS. Google authorization controls access to the private spreadsheet.
 
 ### One-time server setup
 
-Use the shared Debian server with Docker Compose, Nginx, Certbot, curl and `apache2-utils` (for `htpasswd`). DNS must point to the server and ports 80 and 443 must be reachable. The existing default Nginx site must serve `/.well-known/acme-challenge/` from `/var/www/certbot`, as configured by Goals. [Certbot webroot](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot) works without a Certbot Nginx plugin.
+Use the shared Debian server with Docker Compose, Nginx, Certbot and curl. DNS must point to the server and ports 80 and 443 must be reachable. The existing default Nginx site must serve `/.well-known/acme-challenge/` from `/var/www/certbot`, as configured by Goals. [Certbot webroot](https://eff-certbot.readthedocs.io/en/stable/using.html#webroot) works without a Certbot Nginx plugin.
 
-If the initial installation already started the container and stopped at Certbot, **resume in your existing server checkout**.
+If the container is running, use the following command in your existing server checkout to finish HTTPS setup or remove the old site password. A successful Actions deployment also applies this change.
 
 ```sh
 git pull --ff-only && sh deploy/https.sh
@@ -24,11 +24,11 @@ cd /home/invoicing.danielmoessner.de
 ./deploy.sh
 ```
 
-The installer asks for the Google OAuth web client ID, restricted browser key and numeric project number. It creates a private, Git-ignored `.env` from these three settings. You can also prepare this file from [.env.example](.env.example). Keep it in the server directory named by `DEPLOY_REMOTE_DIR`. Never enter a client secret or service account key. Anyone who signs into the site can see its browser configuration.
+The installer asks for the Google OAuth web client ID, restricted browser key and numeric project number. It creates a private, Git-ignored `.env` from these three settings. You can also prepare this file from [.env.example](.env.example). Keep it in the server directory named by `DEPLOY_REMOTE_DIR`. Never enter a client secret or service account key. The deployment exposes only these three browser settings in `/config.json`. Restrict the key to Google Picker API and the websites below.
 
 Register `https://invoicing.danielmoessner.de` as a JavaScript origin for the Google web client. Allow `https://invoicing.danielmoessner.de/*` and `https://docs.google.com/*` for the Google Picker browser key. Keep your development origin if you need it.
 
-The installer builds one local image, starts the app on `127.0.0.1:18084`, and asks for a site password for the user `faktura` if needed. It reuses any existing `/etc/nginx/faktura.htpasswd`. The [Nginx site](deploy/host-nginx.conf) goes in `sites-available` with a link in `sites-enabled`. It keeps certificate renewal challenges accessible, redirects other HTTP requests to HTTPS, and requires the password for the entire app, including `/config.json`. Google sign-in still controls spreadsheet access.
+The installer builds one local image and starts the app on `127.0.0.1:18084`. The [Nginx site](deploy/host-nginx.conf) keeps certificate renewal challenges accessible and redirects other HTTP requests to HTTPS. The installer upgrades the two previous stock site configurations in place. It leaves custom sites and any unused password file untouched.
 
 ### Deploy on push
 
@@ -50,7 +50,7 @@ printf '%s ' 'YOUR_DEPLOY_HOST' && sudo cat /etc/ssh/ssh_host_ed25519_key.pub
 
 Start the first deployment from [Deployment Stage → Run workflow](https://github.com/danielmoessner/invoicing.danielmoessner.de/actions/workflows/deployment-stage.yml) on `main`. Subsequent pushes to `main` run automatically. Include `[skip deploy]` in the head commit message for a build and smoke test only.
 
-The workflow publishes a Linux amd64 image to GitHub Container Registry with `sha-<commit>` and `latest` tags. It tests that image by digest with dummy Google settings. The deployment checks for the server's `.env` and an HTTPS 401 response on `/config.json`. It uses a temporary registry login with a read-only job token, pulls the tested digest and starts the app with `compose.production.yaml`. The health check must pass. No registry password, Google credentials or spreadsheet data need to be added to GitHub.
+The workflow publishes a Linux amd64 image to GitHub Container Registry with `sha-<commit>` and `latest` tags. It tests that image by digest with dummy Google settings. The deployment checks for the server's `.env`. It uses a temporary registry login with a read-only job token, pulls the tested digest and starts the app with `compose.production.yaml`. Once the container is healthy, the same HTTPS installer checks that both `/` and `/config.json` return HTTP 200 without credentials. No registry password, Google credentials or spreadsheet data need to be added to GitHub.
 
 For a manual update, use `git pull --ff-only && ./deploy.sh`. For another proxy, `./deploy.sh app` only starts the local container. Route your own authenticated HTTPS proxy to `http://127.0.0.1:18084`.
 

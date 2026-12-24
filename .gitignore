@@ -5,6 +5,7 @@ dist/
 !.env.example
 public/config.json
 compose.production.yaml
+.faktura-nginx/
 *.key
 *.pem
 *.p12

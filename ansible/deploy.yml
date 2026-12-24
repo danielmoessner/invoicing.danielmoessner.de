@@ -25,15 +25,6 @@
         that: settings.stat.isreg | default(false)
         fail_msg: "Run ./deploy.sh once in DEPLOY_REMOTE_DIR on the server to create .env first."
 
-    - name: Confirm the HTTPS site already requires a password
-      ansible.builtin.uri:
-        url: https://invoicing.danielmoessner.de/config.json
-        status_code: 401
-        follow_redirects: none
-        use_netrc: false
-        use_proxy: false
-      no_log: true
-
     - name: Create a temporary Docker login directory
       ansible.builtin.tempfile:
         state: directory
@@ -75,3 +66,15 @@
         chdir: "{{ app_dir }}"
       environment:
         APP_IMAGE: "{{ image }}"
+
+    - name: Stage the HTTPS installer outside the tracked checkout files
+      ansible.builtin.copy:
+        src: ../deploy/
+        dest: "{{ app_dir }}/.faktura-nginx/"
+        mode: "0644"
+        directory_mode: "0755"
+
+    - name: Apply the invoicing site and verify public HTTPS access
+      ansible.builtin.command: sh .faktura-nginx/https.sh
+      args:
+        chdir: "{{ app_dir }}"
