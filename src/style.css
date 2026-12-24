@@ -34,7 +34,7 @@ body, h1, h2, p, dl, dd, fieldset { margin: 0 }
 body { font-size: 14px }
 button, input, select, textarea { font: inherit; color: inherit; background: transparent; padding: 0; border: 0 }
 button, a, .calendar, select { cursor: pointer }
-button, .brand, .account, .account a, .demo, .title, .toolbar, .toolbar span, .zoom, .calendar, .filter {
+button, .brand, .account, .account a, .title, .toolbar, .toolbar span, .zoom, .calendar, .filter {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -58,23 +58,11 @@ header {
 
 .brand { font-size: 23px; font-weight: 735; letter-spacing: -1px; gap: 8px; color: #101725 }
 .account { gap: 18px; font-size: 13px; font-weight: 520 }
-.demo { color: #646d7e; gap: 8px; font-size: 13px }
-.demo i { height: 7px; width: 7px; background: var(--primary-pressed); border-radius: 50% }
-.connect {
-  padding: 0 15px;
-  height: 39px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  color: #273044;
-  box-shadow: 0 1px 2px #1f2c4508;
-  font-weight: 565;
-}
-.connect:hover { background: #f7f9fc; border-color: #b7bfcc }
 .account a { text-decoration: none; color: #374155 }
 .account a svg, .success { color: #138251 }
 .account a span { max-width: 33vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.account button:not(.connect) { color: var(--subtle) }
-.account button:not(.connect):hover { color: var(--accent-text) }
+.account button { color: var(--subtle) }
+.account button:hover { color: var(--accent-text) }
 nav { display: none }
 main { height: calc(100dvh - var(--head)); display: grid; grid-template-columns: 51% 49% }
 .editor, .preview { min-height: 0; min-width: 0 }
@@ -255,6 +243,25 @@ dd { font-weight: 510; color: #323c50; font-variant-numeric: tabular-nums }
 .spin { animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 
+main.signin {
+  display: grid;
+  grid-template-columns: minmax(0, 384px);
+  place-content: center;
+  height: auto;
+  min-height: 100dvh;
+  padding: 40px 24px;
+  background: #f7f8fa;
+}
+.signin .brand { font-size: 20px; letter-spacing: -.8px; margin-bottom: 40px }
+.signin .brand img { width: 36px; height: 36px }
+.signin h1 { font-size: 24px; font-weight: 600; line-height: 32px; letter-spacing: -.6px }
+.signin p, .signin small { color: #596575; text-wrap: pretty }
+.signin p { margin-top: 8px; line-height: 20px }
+.signin .primary { height: 40px; margin-top: 32px; border-radius: 6px; font-size: 14px; font-weight: 550 }
+.signin .primary svg:not(.spin) { background: #fff; padding: 3px; border-radius: 50%; width: 22px; height: 22px }
+.signin small { display: block; margin-top: 24px; font-size: 12px; line-height: 16px }
+.signin .error { margin: 20px 0 -12px }
+
 .preview {
   background: #f1f3f8;
   border-left: 1px solid #e4e8ef;
@@ -354,7 +361,6 @@ dialog .primary { margin-top: 24px }
   .brand { font-size: 21px; gap: 5px }
   .brand img { width: 28px; height: 28px }
   .account { gap: 12px; font-size: 12px }
-  .connect { height: 36px; padding: 0 11px; gap: 7px }
   nav { display: flex; height: 46px; border-bottom: 1px solid var(--line) }
   nav button { width: 50%; font-weight: 550; color: var(--subtle); font-size: 13px }
   nav .selected { color: var(--accent-text); box-shadow: inset 0 -3px var(--primary-pressed) }
@@ -385,13 +391,7 @@ dialog .primary { margin-top: 24px }
   .link-field small { display: block; margin: 2px 0 0 }
   .edit-sources span { display: none }
   .account a span { max-width: 24vw }
-  .demo { font-size: 0; gap: 0 }
-  .demo i { display: none }
-  .account:has(.demo)::before { content: 'Demo'; font-size: 10px; font-weight: 600; color: var(--accent-text); background: var(--accent-bg); padding: 3px 5px; border-radius: 5px }
   .account { gap: 7px }
-  .demo { display: none }
-  .connect { font-size: 11.5px; padding-inline: 9px }
-  .connect svg { width: 15px }
   h1 { font-size: 25px }
   .customer-button { height: 62px }
   .line { grid-template-columns: 1fr clamp(86px, 26vw, 100px) 1.48fr 1.2fr 24px; gap: 7px; margin-top: 14px }
@@ -407,7 +407,6 @@ dialog .primary { margin-top: 24px }
 }
 @media (max-width: 370px) {
   .brand { font-size: 18px }
-  .account:has(.demo)::before { display: none }
   .line { gap: 5px }
   .line .control { padding-inline: 5px; font-size: 13px }
   .calendar { padding-inline: 5px; gap: 5px }

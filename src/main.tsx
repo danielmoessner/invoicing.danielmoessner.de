@@ -1,7 +1,6 @@
 import { render, type ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { AlertCircle, Check, Download, Eye, FilePlus2, LoaderCircle, LogOut, PencilLine, RefreshCw, ScanSearch, Sheet, SlidersHorizontal, X } from 'lucide-preact'
-import * as demo from './demo.ts'
 import { Editor } from './editor.tsx'
 import { Preview } from './preview.tsx'
 import { loadLogo } from './logo.ts'
@@ -9,7 +8,7 @@ import { browserMeasure, layout } from './layout.ts'
 import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
 import {
   authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
-  restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Connection, type Session,
+  restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Access, type Connection, type Session,
 } from './google.ts'
 import { ApiError, detectSources, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, suggestSources, validateSources, type Sources } from './sources.ts'
@@ -74,9 +73,10 @@ function SourceFields({ sources, found, change }: {
 
 function App() {
   const [config, setConfig] = useState<Awaited<ReturnType<typeof prepareGoogle>>>()
+  const [access, setAccess] = useState<Access>()
   const [connection, setConnection] = useState<LoadedConnection>()
   const [restoring, setRestoring] = useState(() => !!savedSession())
-  const [draft, setDraft] = useState<Draft>(demo.example)
+  const [draft, setDraft] = useState<Draft>(newDraft)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<'setup' | 'connect' | 'disconnect' | null>(null)
@@ -96,10 +96,8 @@ function App() {
   const book = connection?.book
   const saved = stored === sources
   const scanFirst = !book && !stored && !scan
-  const invoice: Invoice = {
-    ...draft, number: book?.next ?? 389, sender: book?.sender ?? demo.sender, demo: !book,
-  }
-  const plan = useMemo(() => layout(invoice, measure), [draft, book, fontsReady])
+  const invoice: Invoice | undefined = book && { ...draft, number: book.next, sender: book.sender, demo: false }
+  const plan = useMemo(() => invoice && layout(invoice, measure), [draft, book, fontsReady])
 
   useEffect(() => {
     Promise.all([document.fonts.load('400 10px OpenSans'), document.fonts.load('700 10px OpenSans')])
@@ -118,6 +116,9 @@ function App() {
   useEffect(() => {
     if (error) errorBox.current?.scrollIntoView({ block: 'nearest' })
   }, [error])
+  useEffect(() => {
+    document.title = book ? 'Invoicing – Neue Rechnung' : 'Invoicing – Anmelden'
+  }, [book])
 
   function handleError(e: unknown) {
     if (e instanceof ApiError && e.status === 401 && connection) {
@@ -150,6 +151,39 @@ function App() {
     setScan(undefined)
     edits.current = {}
     setConnectError('')
+    return previous
+  }
+
+  async function signIn() {
+    if (!config) return
+    const auth = await authorize(config)
+    setAccess(auth)
+    const previous = prefill()
+    if (previous) return connect(previous.link, previous.sources, auth)
+    setDialog('connect')
+  }
+
+  function closeSources() {
+    setDialog(null)
+    setAccess(undefined)
+    setScan(undefined)
+    setConnectError('')
+    setLink('')
+  }
+
+  function disconnect(forget: boolean) {
+    forgetSession()
+    closeSources()
+    setConnection(undefined)
+    setStored(undefined)
+    setSources(defaultSources)
+    setDraft(newDraft())
+    setError('')
+    setMobilePreview(false)
+    if (forget) {
+      try { forgetSources() }
+      catch { setError('Abgemeldet. Die gespeicherten Datenquellen konnten nicht gelöscht werden.') }
+    }
   }
 
   function remember(session: Session, mapping: Sources) {
@@ -180,6 +214,16 @@ function App() {
     }
   }
 
+  function sourceError(e: unknown) {
+    if (!connection && e instanceof ApiError && e.status === 401) {
+      closeSources()
+      setError(handleError(e))
+      return
+    }
+    setConnectError(handleError(e))
+    setDialog('connect')
+  }
+
   async function recognize() {
     if (!config) return
     setConnectError('')
@@ -191,16 +235,14 @@ function App() {
       // The native dialog would otherwise sit above Google's file picker.
       const active = session && session.expires > Date.now()
       if (!active) setDialog(null)
-      const result = active ? await read(session) : await withSheet(config, link, read)
+      const result = active ? await read(session) : await withSheet(config, link, read, access)
+      setDialog('connect')
       if (!result) return
       setScan(result)
       if (!connection) setLink(`https://docs.google.com/spreadsheets/d/${result.session.id}/edit`)
       setSources(suggestSources(sources, result.found, edits.current, !book && !stored))
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setScan(undefined)
-      setConnectError(handleError(e))
-    } finally {
-      setDialog('connect')
+      sourceError(e)
     }
   }
 
@@ -211,32 +253,29 @@ function App() {
     setMobilePreview(false)
   }
 
-  async function connect() {
+  async function connect(target = link, input = sources, auth = access) {
     if (!config) return
     setConnectError('')
     try {
-      const mapping = validateSources(sources)
+      const mapping = validateSources(input)
       if (connection) {
         const session = await sessionFor(connection)
         await refresh(await readWorkbook(session.id, session.token, mapping), session)
         remember(session, mapping)
-        setScan(undefined)
-        setDialog(null)
+        closeSources()
         return
       }
       setDialog(null)
       const session = scan?.session
       const selected = session && session.expires > Date.now()
         ? { session, book: await readWorkbook(session.id, session.token, mapping) }
-        : await connectSheet(config, link, mapping)
+        : await connectSheet(config, target, mapping, auth)
       if (!selected) return setDialog('connect')
       await openSheet(selected)
       remember(selected.session, selected.book.sources)
-      setScan(undefined)
+      closeSources()
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setScan(undefined)
-      setConnectError(handleError(e))
-      setDialog('connect')
+      sourceError(e)
     }
   }
 
@@ -269,14 +308,11 @@ function App() {
   }
 
   async function submit() {
+    if (!connection || !invoice || !plan) return
     const issue = validate(invoice) || plan.error
     if (issue) throw new Error(issue)
-    const session = connection && await sessionFor(connection)
+    const session = await sessionFor(connection)
     const name = filename(invoice)
-    if (!session) {
-      const { makePDF } = await import('./pdf.ts')
-      return download({ name, pdf: await makePDF(plan.pages, name) })
-    }
 
     // Check an uncertain write before attempting any new reservation.
     const live = await readWorkbook(session.id, session.token, book!.sources)
@@ -290,7 +326,7 @@ function App() {
 
     // Generate the complete document before consuming the number.
     const result = pending ?? {
-      name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name, connection?.logo),
+      name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name, connection.logo),
       reservation: { number: live.next, request: crypto.randomUUID(), target: live.target },
     }
     let changed
@@ -318,15 +354,10 @@ function App() {
   }
 
   const brand = <div class="brand"><img src="/invoicing.svg" width="33" height="33" alt="" />Invoicing</div>
-  if (restoring) return <header>
-    {brand}
-    <div class="account" role="status"><LoaderCircle class="spin" size={17}/> Tabelle wird geladen …</div>
-  </header>
-
-  return <>
+  const workspace = connection && book && invoice && plan && <>
     <header>
       {brand}
-      {connection ? <div class="account">
+      <div class="account">
         <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(connection.session.id)}/edit`} target="_blank" rel="noopener noreferrer">
           <Sheet size={18}/><span>{connection.book.title}</span>
         </a>
@@ -339,16 +370,7 @@ function App() {
           await refresh(await readWorkbook(session.id, session.token, connection.book.sources), session)
         })}><RefreshCw size={17} /></button>
         <button title="Verbindung trennen" disabled={busy || !!pending} onClick={() => setDialog('disconnect')}><LogOut size={17}/></button>
-      </div> : <div class="account">
-        <span class="demo"><i />Demomodus</span>
-        <button class="connect" disabled={busy || (config === undefined && !loginError)}
-          onClick={() => {
-            prefill()
-            setDialog(config || loginError ? 'connect' : 'setup')
-          }}>
-          <GoogleMark />Mit Google verbinden
-        </button>
-      </div>}
+      </div>
     </header>
     <nav>
       <button class={!mobilePreview ? 'selected' : ''} onClick={() => setMobilePreview(false)}><PencilLine size={16}/> Bearbeiten</button>
@@ -359,7 +381,7 @@ function App() {
         <div class="content">
           <div class="title"><h1>Neue Rechnung</h1><span>#{invoiceNumber(invoice.number)}</span></div>
           <fieldset disabled={busy || !!pending}>
-            <Editor draft={draft} customers={book?.customers ?? demo.customers}
+            <Editor draft={draft} customers={book.customers}
               change={patch => { setError(''); setDraft({ ...draft, ...patch }) }}/>
           </fieldset>
           <div class="actions">
@@ -368,18 +390,33 @@ function App() {
               {busy ? <LoaderCircle class="spin" /> : <Download />}
               {busy ? 'Bitte warten …' : pending ? 'Nummer prüfen und erneut versuchen' : 'PDF herunterladen'}
             </button>
-            {book && <small>Beim Download wird in „{book.sources.invoiceSheet}“ eine neue Zeile 2 eingefügt und die Nummer in {book.sources.invoiceColumn}2 eingetragen.</small>}
+            <small>Beim Download wird in „{book.sources.invoiceSheet}“ eine neue Zeile 2 eingefügt und die Nummer in {book.sources.invoiceColumn}2 eingetragen.</small>
           </div>
         </div>
       </section>
-      <Preview pages={plan.pages} image={connection?.logo} />
+      <Preview pages={plan.pages} image={connection.logo} />
     </main>
-    {dialog === 'connect' && <Dialog close={busy ? undefined : () => { setDialog(null); setScan(undefined); setConnectError(''); setLink('') }}>
+  </>
+
+  return <>
+    {workspace ?? <main class="signin">
+      <section aria-labelledby="signin-title">
+        {brand}
+        <h1 id="signin-title">Bei Invoicing anmelden</h1>
+        <p>Verwende das Google-Konto, mit dem du deine Rechnungstabelle bearbeiten kannst.</p>
+        {(loginError || error) && <div class="error" role="alert"><AlertCircle size={18}/>{loginError || error}</div>}
+        {loginError ? <button class="primary" onClick={() => location.reload()}>Erneut versuchen</button>
+          : config === null ? <button class="primary" onClick={() => setDialog('setup')}>Google-Anmeldung einrichten</button>
+          : <button class="primary" disabled={restoring || busy || !config} onClick={() => run(signIn)} aria-live="polite">
+            {restoring || busy ? <LoaderCircle class="spin"/> : <GoogleMark/>}
+            {restoring ? 'Tabelle wird geladen …' : busy ? 'Verbindung wird hergestellt …' : 'Mit Google anmelden'}
+          </button>}
+        <small>Invoicing liest und bearbeitet nur die Google-Tabelle, die du auswählst.</small>
+      </section>
+    </main>}
+    {dialog === 'connect' && <Dialog close={busy ? undefined : closeSources}>
       <h2 id="modal-heading">{book ? 'Datenquellen' : 'Google Sheets verbinden'}</h2>
-      {loginError ? <>
-        <p role="alert">{loginError}</p>
-        <button class="primary" onClick={() => location.reload()}>Seite neu laden</button>
-      </> : <form noValidate={scanFirst} onSubmit={event => { event.preventDefault(); run(scanFirst ? recognize : connect) }}>
+      <form noValidate={scanFirst} onSubmit={event => { event.preventDefault(); run(scanFirst ? recognize : connect) }}>
         <fieldset disabled={busy}>
           {!book && <label class="link-field">Tabellenlink oder ID <small>Leer lassen für Google Drive</small>
             <input id="sheet-link" class="control" placeholder="https://docs.google.com/spreadsheets/d/…"
@@ -421,7 +458,7 @@ function App() {
               : !link.trim() ? 'In Google Drive auswählen' : scanFirst ? 'Spalten erkennen' : 'Tabelle verbinden'}
           </button>
         </div>
-      </form>}
+      </form>
     </Dialog>}
     {dialog === 'setup' && <Dialog close={() => setDialog(null)}>
       <h2 id="modal-heading">Google Sheets verbinden</h2>
@@ -432,15 +469,13 @@ function App() {
         <li>Client-ID, API-Schlüssel und Projektnummer in <code>public/config.json</code> oder beim Docker-Start eintragen und die Seite neu laden.</li>
       </ol>
       <p>Danach wählst du die Tabelle und die Blätter für Kunden, Rechnungsnummern und Absenderdaten aus.</p>
-      <button class="primary" onClick={() => setDialog(null)}>Zurück zur Demo</button>
+      <button class="primary" onClick={() => setDialog(null)}>Zurück zur Anmeldung</button>
     </Dialog>}
     {dialog === 'disconnect' && <Dialog close={() => setDialog(null)}>
       <h2 id="modal-heading">Verbindung trennen?</h2>
       <p>Der aktuelle Entwurf und der lokale Zugriff auf deine Tabelle werden verworfen.</p>
-      <button class="primary" onClick={() => {
-        forgetSession()
-        setDialog(null); setConnection(undefined); setSources(defaultSources); setDraft(demo.example()); setError(''); setMobilePreview(false)
-      }}>Verbindung trennen</button>
+      <button class="primary" onClick={() => disconnect(false)}>Verbindung trennen</button>
+      <button class="again" onClick={() => disconnect(true)}>Trennen und gespeicherte Tabelle vergessen</button>
     </Dialog>}
     {issued && <Dialog>
       <div class="success"><Check /></div>

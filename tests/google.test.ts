@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultSources } from '../src/sources.ts'
 import {
-  configuredSources, connectSheet, forgetSession, forgetSources, loadSources, restoreConnection,
-  saveSession, saveSources, spreadsheetId,
+  authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, restoreConnection,
+  saveSession, saveSources, spreadsheetId, withSheet,
 } from '../src/google.ts'
 
 const config = { clientId: 'test', apiKey: 'key', projectNumber: '123' }
@@ -166,6 +166,30 @@ test('an authorized sheet opens by link without loading the embedded picker or w
   assert.equal(connection?.book.next, 389)
   assert.equal(connection?.session.id, 'book_01-xy')
   assert.equal(mock.mock.callCount(), 1)
+})
+
+test('one sign-in covers discovery and opening the saved workbook', async t => {
+  googleLogin(t)
+  const prompt = t.mock.method(google.accounts.oauth2, 'initTokenClient')
+  const auth = await authorize(config)
+  assert.equal(prompt.mock.callCount(), 1)
+  const session = await withSheet(config, link, async selected => selected, auth)
+  assert.equal(session?.token, auth.token)
+  t.mock.method(globalThis, 'fetch', async () => sheetResponse())
+  const connection = await connectSheet(config, link, defaultSources, auth)
+  assert.equal(connection?.book.next, 389)
+  assert.equal(prompt.mock.callCount(), 1)
+})
+
+test('expired setup access is renewed before the sheet is read', async t => {
+  googleLogin(t)
+  const prompt = t.mock.method(google.accounts.oauth2, 'initTokenClient')
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test')
+    return sheetResponse()
+  })
+  await connectSheet(config, link, defaultSources, { token: 'expired', expires: 0 })
+  assert.equal(prompt.mock.callCount(), 1)
 })
 
 test('deployment defaults identify the spreadsheet and ranges, and can be overridden', async t => {

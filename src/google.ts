@@ -5,7 +5,8 @@ const scope = 'https://www.googleapis.com/auth/drive.file'
 const mime = 'application/vnd.google-apps.spreadsheet'
 
 type Config = { clientId: string, apiKey: string, projectNumber: string, spreadsheetId?: string } & Partial<Sources>
-export type Session = { id: string, token: string, expires: number }
+export type Access = { token: string, expires: number }
+export type Session = Access & { id: string }
 export type Connection = { session: Session, book: Workbook }
 
 export function configuredSources(config: Config): Sources {
@@ -135,7 +136,7 @@ async function loadPicker() {
 }
 
 export function authorize(config: Config) {
-  return new Promise<Omit<Session, 'id'>>((resolve, reject) => {
+  return new Promise<Access>((resolve, reject) => {
     google.accounts.oauth2.initTokenClient({
       client_id: config.clientId,
       scope, include_granted_scopes: false, prompt: '',
@@ -151,18 +152,18 @@ export function authorize(config: Config) {
   })
 }
 
-export async function connectSheet(config: Config, link = config.spreadsheetId ?? '', input = configuredSources(config)): Promise<Connection | null> {
+export async function connectSheet(config: Config, link = config.spreadsheetId ?? '', input = configuredSources(config), access?: Access): Promise<Connection | null> {
   const sources = validateSources(input)
   return withSheet(config, link, async session => ({
     session, book: await readWorkbook(session.id, session.token, sources),
-  }))
+  }), access)
 }
 
 // Use the same per-file authorization and picker flow for discovery and
 // manual connections. Discovery must work before the mapping is valid.
-export async function withSheet<T extends object>(config: Config, link: string, read: (session: Session) => Promise<T>): Promise<T | null> {
+export async function withSheet<T extends object>(config: Config, link: string, read: (session: Session) => Promise<T>, access?: Access): Promise<T | null> {
   const target = spreadsheetId(link)
-  const auth = await authorize(config)
+  const auth = access && access.expires > Date.now() ? access : await authorize(config)
   const open = (id: string) => read({ ...auth, id })
   // A URL identifies a file but never grants access. A previous Picker
   // selection may have granted drive.file even if its callback was lost.

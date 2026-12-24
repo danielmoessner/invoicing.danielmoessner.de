@@ -56,14 +56,14 @@ For a manual update, use `git pull --ff-only && ./deploy.sh`. For another proxy,
 
 ## Run locally
 
-Try the demo without Google credentials. Its PDFs are marked **MUSTER**. Connecting a sheet starts a new blank invoice.
+Set the Google browser settings from [.env.example](.env.example) in a private local `.env` file before starting.
 
 ```sh
 docker build -t invoicing:local .
-docker run --rm -p 127.0.0.1:18084:8080 invoicing:local
+docker run --rm --env-file .env -p 127.0.0.1:18084:8080 invoicing:local
 ```
 
-Open [localhost:18084](http://localhost:18084). Stop the demo before starting another instance on the same port.
+Open [localhost:18084](http://localhost:18084). Without Google configuration the sign-in page shows setup instructions. The editor opens only after connecting a workbook.
 
 ## Connect your Google Sheet
 
@@ -73,7 +73,7 @@ Open [localhost:18084](http://localhost:18084). Stop the demo before starting an
 4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
 5. Run `./deploy.sh app` for local Docker use or follow the deployment steps above for HTTPS.
 
-Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID and click **Spalten erkennen**, or leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. Review the suggested fields, edit any of them and click **Tabelle verbinden**. **Manuell verbinden** skips detection and uses the form as entered.
+Choose **Mit Google anmelden** and sign in with an account that can edit the workbook. A saved workbook opens directly when access is available. For first-time setup, paste the spreadsheet URL or ID and click **Spalten erkennen**, or leave the URL blank and choose **In Google Drive auswählen**. Google asks you to select the file the first time. Review the suggested fields, edit any of them and click **Tabelle verbinden**. **Manuell verbinden** skips detection and uses the form as entered.
 
 If the embedded picker asks you to sign in again after choosing a file, use the link option. It skips the picker entirely for a workbook already approved for this account and app. When Google still needs permission, the picker shows just that file, and Invoicing checks the grant again when the popup returns focus. If a browser blocks the first grant, check the site's [third-party cookie setting in Brave](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing). Keep the spreadsheet private.
 
@@ -100,7 +100,7 @@ While connected, use **Datenquellen → Spalten erkennen** after moving columns.
 | Absenderdaten | Feld | A | `settingsKeyColumn` |
 | Absenderdaten | Wert | B | `settingsValueColumn` |
 
-Invoicing remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. Reloading the same tab reopens that spreadsheet and fetches fresh data while the Google session is valid. After disconnecting or when the token expires, use **Mit Google verbinden**. The mapping stays prefilled for this browser profile and app address. A new hostname, including a move from localhost to HTTPS, needs a one-time setup. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
+Invoicing remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. Reloading the same tab reopens that spreadsheet and fetches fresh data while the Google session is valid. **Verbindung trennen** returns to sign-in and keeps the mapping. To switch workbooks, choose **Trennen und gespeicherte Tabelle vergessen**. This clears the local mapping and leaves the Google file intact. A new hostname, including a move from localhost to HTTPS, needs a one-time setup.
 
 To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
 
