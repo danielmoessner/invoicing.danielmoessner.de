@@ -4,6 +4,7 @@ import { AlertCircle, Check, Download, Eye, FilePlus2, LoaderCircle, LogOut, Pen
 import * as demo from './demo.ts'
 import { Editor } from './editor.tsx'
 import { Preview } from './preview.tsx'
+import { loadLogo } from './logo.ts'
 import { browserMeasure, layout } from './layout.ts'
 import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
 import {
@@ -15,6 +16,7 @@ import { defaultSources, optionalColumn, sourceGroups, validateSources, type Sou
 import '@fontsource-variable/inter'
 import './style.css'
 
+type LoadedConnection = Connection & { logo?: string }
 type FileResult = { name: string, pdf: Blob, reservation: Reservation }
 
 function download({ name, pdf }: Pick<FileResult, 'name' | 'pdf'>) {
@@ -68,7 +70,7 @@ function SourceFields({ sources, change }: { sources: Sources, change: (next: So
 
 function App() {
   const [config, setConfig] = useState<Awaited<ReturnType<typeof prepareGoogle>>>()
-  const [connection, setConnection] = useState<Connection>()
+  const [connection, setConnection] = useState<LoadedConnection>()
   const [draft, setDraft] = useState<Draft>(demo.example)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -159,7 +161,7 @@ function App() {
       const mapping = validateSources(sources)
       if (connection) {
         const session = await sessionFor(connection)
-        refresh(await readWorkbook(session.id, session.token, mapping), session)
+        await refresh(await readWorkbook(session.id, session.token, mapping), session)
         remember(session.id, mapping)
         setDialog(null)
         return
@@ -167,7 +169,7 @@ function App() {
       setDialog(null)
       const selected = await connectSheet(config, link, mapping)
       if (!selected) return setDialog('connect')
-      setConnection(selected)
+      setConnection({ ...selected, logo: await loadLogo(selected.book.sender.logoUrl) })
       remember(selected.session.id, selected.book.sources)
       setLink('')
       setDraft(newDraft())
@@ -179,17 +181,18 @@ function App() {
     }
   }
 
-  async function sessionFor(current: Connection) {
+  async function sessionFor(current: LoadedConnection) {
     if (current.session.expires > Date.now()) return current.session
     const session = { id: current.session.id, ...await authorize(config!) }
     setConnection({ ...current, session })
     return session
   }
 
-  function refresh(book: Workbook, session: Session) {
+  async function refresh(book: Workbook, session: Session) {
+    const logo = await loadLogo(book.sender.logoUrl)
     const customer = book.customers.find(c => JSON.stringify(c) === JSON.stringify(draft.customer))
     setDraft({ ...draft, customer })
-    setConnection({ book, session })
+    setConnection({ book, session, logo })
   }
 
   function finish(result: FileResult) {
@@ -217,13 +220,13 @@ function App() {
         JSON.stringify(live.sender) !== JSON.stringify(invoice.sender) ||
         !live.customers.some(c => JSON.stringify(c) === JSON.stringify(invoice.customer))) {
       setPending(undefined)
-      refresh(live, session)
+      await refresh(live, session)
       throw new Error('Daten in Google Sheets haben sich geändert. Bitte die aktualisierte Vorschau prüfen und noch einmal bestätigen.')
     }
 
     // Generate the complete document before consuming the number.
     const result = pending ?? {
-      name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name),
+      name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name, connection?.logo),
       reservation: { number: live.next, request: crypto.randomUUID(), target: live.target },
     }
     try {
@@ -252,7 +255,7 @@ function App() {
 
   return <>
     <header>
-      <div class="brand"><img src="/mark.svg" width="33" height="33" alt="" />Faktura</div>
+      <div class="brand"><img src="/invoicing.svg" width="33" height="33" alt="" />Invoicing</div>
       {connection ? <div class="account">
         <a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(connection.session.id)}/edit`} target="_blank" rel="noopener noreferrer">
           <Sheet size={18}/><span>{connection.book.title}</span>
@@ -263,7 +266,7 @@ function App() {
         }}><SlidersHorizontal size={17}/><span>Datenquellen</span></button>
         <button title="Tabelle neu laden" disabled={busy || !!pending} onClick={() => run(async () => {
           const session = await sessionFor(connection)
-          refresh(await readWorkbook(session.id, session.token, connection.book.sources), session)
+          await refresh(await readWorkbook(session.id, session.token, connection.book.sources), session)
         })}><RefreshCw size={17} /></button>
         <button title="Verbindung trennen" disabled={busy || !!pending} onClick={() => setDialog('disconnect')}><LogOut size={17}/></button>
       </div> : <div class="account">
@@ -299,7 +302,7 @@ function App() {
           </div>
         </div>
       </section>
-      <Preview pages={plan.pages} />
+      <Preview pages={plan.pages} image={connection?.logo} />
     </main>
     {dialog === 'connect' && <Dialog close={busy ? undefined : () => { setDialog(null); setConnectError(''); setLink('') }}>
       <h2 id="modal-heading">{book ? 'Datenquellen' : 'Google Sheets verbinden'}</h2>

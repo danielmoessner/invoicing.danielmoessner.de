@@ -21,6 +21,7 @@ export type Sender = {
   bic: string
   accountHolder: string
   paymentDays: number
+  logoUrl?: string
 }
 
 export type Item = {

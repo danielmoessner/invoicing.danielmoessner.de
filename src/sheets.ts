@@ -1,3 +1,4 @@
+import { logoUrl } from './logo.ts'
 import type { Customer, Sender } from './invoice.ts'
 import { columnIndex, defaultSources, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
 
@@ -51,7 +52,7 @@ export function readSender(rows: Rows, sources = defaultSources): Sender {
     name: get('Name'), street: get('Straße'), zip: get('PLZ'), city: get('Ort'),
     email: get('E-Mail'), phone: get('Telefon', true), website: get('Website', true),
     taxId: get('USt-ID'), bank: get('Bank'), iban: get('IBAN'), bic: get('BIC', true),
-    accountHolder: get('Kontoinhaber'), paymentDays,
+    accountHolder: get('Kontoinhaber'), paymentDays, logoUrl: logoUrl(get('Logo-URL', true)),
   }
 }
 
@@ -82,7 +83,8 @@ type Sheet = {
   data?: { startColumn?: number, rowData?: { values?: Cell[] }[] }[]
 }
 
-const receiptPrefix = 'Faktura: '
+const receiptPrefix = 'Invoicing: '
+const receiptPrefixes = [receiptPrefix, 'Faktura: ']
 
 function value(cell?: Cell) {
   return cell?.formattedValue?.trim() ?? ''
@@ -136,8 +138,11 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
         const cells = rows[i] ??= []
         row.values?.forEach((cell, j) => {
           cells[start + j] = value(cell)
-          if (title === sources.invoiceSheet && start + j === column && cell.note?.startsWith(receiptPrefix))
-            notes.set(i, cell.note.slice(receiptPrefix.length))
+          const note = cell.note
+          if (title === sources.invoiceSheet && start + j === column && note) {
+            const prefix = receiptPrefixes.find(prefix => note.startsWith(prefix))
+            if (prefix) notes.set(i, note.slice(prefix.length))
+          }
         })
       })
     }

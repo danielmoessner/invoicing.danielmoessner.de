@@ -1,6 +1,6 @@
-# Faktura
+# Invoicing
 
-A German invoice editor for one private Google spreadsheet. The browser builds the A4 PDF, including a fixed header logo. One nginx container serves static files. No database, persistent volume, service account, backend login or background sync is needed.
+A German invoice editor for one private Google spreadsheet. The browser builds the A4 PDF, with an optional logo from the settings sheet. One nginx container serves static files. No database, persistent volume, service account, backend login or background sync is needed.
 
 ## Deploy to invoicing.danielmoessner.de
 
@@ -59,8 +59,8 @@ For a manual update, use `git pull --ff-only && ./deploy.sh`. For another proxy,
 Try the demo without Google credentials. Its PDFs are marked **MUSTER**. Connecting a sheet starts a new blank invoice.
 
 ```sh
-docker build -t faktura:local .
-docker run --rm -p 127.0.0.1:18084:8080 faktura:local
+docker build -t invoicing:local .
+docker run --rm -p 127.0.0.1:18084:8080 invoicing:local
 ```
 
 Open [localhost:18084](http://localhost:18084). Stop the demo before starting another instance on the same port.
@@ -75,13 +75,13 @@ Open [localhost:18084](http://localhost:18084). Stop the demo before starting an
 
 Choose **Mit Google verbinden**. Paste the spreadsheet URL or ID, set the tab names and column letters for each group, then click **Tabelle verbinden**. You can also leave the URL blank and choose **In Google Drive auswählen**. Sign in with an account that can edit the workbook. Google asks you to select the file the first time. A link identifies the file and cannot grant permission by itself.
 
-If the embedded picker asks you to sign in again after choosing a file, use the link option. It skips the picker entirely for a workbook already approved for this account and app. When Google still needs permission, the picker shows just that file, and Faktura checks the grant again when the popup returns focus. If a browser blocks the first grant, check the site's [third-party cookie setting in Brave](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing). Keep the spreadsheet private.
+If the embedded picker asks you to sign in again after choosing a file, use the link option. It skips the picker entirely for a workbook already approved for this account and app. When Google still needs permission, the picker shows just that file, and Invoicing checks the grant again when the popup returns focus. If a browser blocks the first grant, check the site's [third-party cookie setting in Brave](https://support.brave.app/hc/en-us/articles/360022806212-How-do-I-use-Shields-while-browsing). Keep the spreadsheet private.
 
 Pick an existing customer, specify the dates, and add services with net unit prices. Check the preview and click **PDF herunterladen**. Save the PDF before starting the next invoice. The success window lets you download the same document again without using another number.
 
 ## Choose data sources
 
-Enter the exact tab name next to each group and the column letter next to each field. Letters such as `A`, `G` and `AA` work. Put headings in row 1 and customer and invoice data in row 2 onward. You can use your own heading text. The column letters determine which data Faktura reads, so update them if you move a column.
+Enter the exact tab name next to each group and the column letter next to each field. Letters such as `A`, `G` and `AA` work. Put headings in row 1 and customer and invoice data in row 2 onward. You can use your own heading text. The column letters determine which data Invoicing reads, so update them if you move a column.
 
 While connected, use **Datenquellen → Datenquellen übernehmen** to load a different mapping in the same file. The draft stays open. If the selected customer no longer matches, select a customer again. The refresh button and the final check before issuing both use this mapping. Verify the destination below the PDF button.
 
@@ -98,7 +98,7 @@ While connected, use **Datenquellen → Datenquellen übernehmen** to load a dif
 | Absenderdaten | Feld | A | `settingsKeyColumn` |
 | Absenderdaten | Wert | B | `settingsValueColumn` |
 
-Faktura remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. The same browser profile and app address will prefill these values after reload or disconnect. A new hostname, including a move from localhost to HTTPS, needs a one-time setup. Google may ask you to sign in again. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
+Invoicing remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. The same browser profile and app address will prefill these values after reload or disconnect. A new hostname, including a move from localhost to HTTPS, needs a one-time setup. Google may ask you to sign in again. Choose **Vergessen** in the connection dialog to remove the saved mapping and restore installation defaults.
 
 To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
 
@@ -108,7 +108,19 @@ To prefill defaults for everyone, set the column letters in your local `public/c
 - **Rechnungen** inserts a full row directly below the header on each new invoice. The number goes into the selected column in row 2. All existing data rows shift down by one, including any customer rows on a shared tab. Customers and invoices can share a tab if they use different columns. Rows without a name are ignored by the customer list.
 - **Einstellungen** uses a separate tab with one setting per row. Enter the setting name in the **Feld** column and its content in the **Wert** column. For example, put `Zahlungsziel` and `10` on the same row.
 
-Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank**, **IBAN**, **Kontoinhaber** and **Zahlungsziel** (whole days from 1 to 365). **Telefon**, **Website** and **BIC** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
+Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank**, **IBAN**, **Kontoinhaber** and **Zahlungsziel** (whole days from 1 to 365). **Telefon**, **Website**, **BIC** and **Logo-URL** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
+
+### Invoice logo
+
+Add a row to the sender settings tab (default `Einstellungen`) using your mapped columns. Paste the URL as plain text.
+
+| Feld | Wert |
+| --- | --- |
+| Logo-URL | `https://tortuga-webdesign.de/logos/tortuga.svg` |
+
+Click **Tabelle neu laden** to update an open draft. The preview and every PDF page use the same print-resolution image. A missing or empty value leaves the header blank. If a configured logo fails to load, fix the URL or clear it before issuing an invoice.
+
+The app serves the specific Tortuga SVG through a fixed route because its host does not enable cross-origin reads. Other HTTPS SVG, PNG and JPEG URLs load directly in the browser and must support CORS. Use a public image URL without credentials. The app icon is separate from the invoice logo.
 
 ### Numbering and privacy
 

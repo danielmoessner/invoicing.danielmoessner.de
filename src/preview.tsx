@@ -1,18 +1,17 @@
 import { Eye, Maximize, Minimize, Minus, Plus } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { width, height, logo, type Page } from './layout.ts'
-import imageUrl from './assets/tortuga.jpg'
 
-function Paper({ page, index }: { page: Page, index: number }) {
+function Paper({ page, index, image }: { page: Page, index: number, image?: string }) {
   return <svg class="paper" viewBox={`0 0 ${width} ${height}`} aria-label={`Seite ${index + 1}`}>
-    <image href={imageUrl} {...logo} />
+    {image && <image href={image} {...logo} />}
     {page.map(op => op.kind === 'text'
       ? <text x={op.x} y={op.y} font-size={op.size} font-weight={op.bold ? 700 : 400}>{op.value}</text>
       : <rect x={op.x} y={op.y} width={op.width} height={op.height} fill={`rgb(${op.gray} ${op.gray} ${op.gray})`} />)}
   </svg>
 }
 
-export function Preview({ pages }: { pages: Page[] }) {
+export function Preview({ pages, image }: { pages: Page[], image?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(100)
   const [expanded, setExpanded] = useState(false)
@@ -45,7 +44,7 @@ export function Preview({ pages }: { pages: Page[] }) {
     </div>
     <div class="viewport" ref={box}>
       <div class="papers" style={{ width: fit * zoom / 100 + 'px' }}>
-        {pages.map((page, index) => <Paper page={page} index={index} />)}
+        {pages.map((page, index) => <Paper page={page} index={index} image={image} />)}
       </div>
     </div>
   </section>

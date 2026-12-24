@@ -2,7 +2,7 @@ import { amount, germanDate, invoiceNumber, totals, type Invoice } from './invoi
 
 export const width = 595.28
 export const height = 841.89
-export const logo = { x: 56.7, y: 14.18, width: 340.16, height: 85 }
+export const logo = { x: 56.7, y: 14.18, width: 128, height: 85 }
 type Text = { kind: 'text', x: number, y: number, size: number, bold: boolean, value: string }
 type Rect = { kind: 'rect', x: number, y: number, width: number, height: number, gray: number }
 export type Page = (Text | Rect)[]

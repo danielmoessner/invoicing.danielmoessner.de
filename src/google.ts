@@ -102,7 +102,7 @@ export function authorize(config: Config) {
         resolve({ token: response.access_token, expires: Date.now() + Number(response.expires_in) * 1000 - 60000 })
       },
       error_callback: error => reject(new Error(error.type === 'popup_failed_to_open'
-        ? 'Bitte Pop-ups für Faktura zulassen und die Anmeldung erneut starten.'
+        ? 'Bitte Pop-ups für Invoicing zulassen und die Anmeldung erneut starten.'
         : 'Die Google-Anmeldung wurde abgebrochen.')),
     }).requestAccessToken()
   })

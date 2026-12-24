@@ -1,7 +1,6 @@
 import { jsPDF } from 'jspdf'
 import regular from '@expo-google-fonts/open-sans/400Regular/OpenSans_400Regular.ttf?url'
 import bold from '@expo-google-fonts/open-sans/700Bold/OpenSans_700Bold.ttf?url'
-import imageUrl from './assets/tortuga.jpg'
 import { logo, type Page } from './layout.ts'
 
 async function bytes(url: string) {
@@ -17,8 +16,8 @@ function binaryString(data: Uint8Array) {
   return str
 }
 
-export async function makePDF(pages: Page[], title: string) {
-  const [normalFont, boldFont, image] = await Promise.all([bytes(regular), bytes(bold), bytes(imageUrl)])
+export async function makePDF(pages: Page[], title: string, image?: string) {
+  const [normalFont, boldFont] = await Promise.all([bytes(regular), bytes(bold)])
   const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true, putOnlyUsedFonts: true })
   pdf.setProperties({ title })
   for (const [style, font] of [['normal', normalFont], ['bold', boldFont]] as const) {
@@ -27,7 +26,7 @@ export async function makePDF(pages: Page[], title: string) {
   }
   pages.forEach((page, index) => {
     if (index) pdf.addPage()
-    pdf.addImage(image, 'JPEG', logo.x, logo.y, logo.width, logo.height, 'tortuga')
+    if (image) pdf.addImage(image, 'PNG', logo.x, logo.y, logo.width, logo.height, 'logo')
     for (const op of page) {
       if (op.kind === 'rect') {
         pdf.setFillColor(op.gray, op.gray, op.gray).rect(op.x, op.y, op.width, op.height, 'F')

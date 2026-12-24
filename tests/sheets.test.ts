@@ -154,7 +154,7 @@ test('sharing a tab keeps neighbouring customer fields out of invoice reads and 
   assert.deepEqual(insert.range, { sheetId: 0, dimension: 'ROWS', startIndex: 1, endIndex: 2 })
   const write = batch.requests[2].updateCells!
   assert.deepEqual(write.start, { sheetId: 0, rowIndex: 1, columnIndex: 1 })
-  assert.deepEqual(write.rows[0].values, [{ userEnteredValue: { numberValue: 13 }, note: 'Faktura: mine' }])
+  assert.deepEqual(write.rows[0].values, [{ userEnteredValue: { numberValue: 13 }, note: 'Invoicing: mine' }])
   const prior = rows.slice()
   rows.splice(insert.range.startIndex, 0, Array(rows[0].length).fill(''))
   rows[write.start.rowIndex][write.start.columnIndex] = '13'
@@ -162,6 +162,19 @@ test('sharing a tab keeps neighbouring customer fields out of invoice reads and 
   const updated = await readWorkbook('selected', 'mock', sources)
   assert.deepEqual(updated.customers, book.customers)
   assert.equal(updated.next, 14)
+})
+
+test('recognize existing Faktura notes and new Invoicing notes on the same ledger', async t => {
+  const invoices = sheet('Rechnungen', 42, [['Rechnungsnummer'], ['11'], ['12'], ['13']])
+  const rows = invoices.data[0].rowData
+  Object.assign(rows[1].values[0], { note: 'Faktura: previous' })
+  Object.assign(rows[2].values[0], { note: 'Invoicing: current' })
+  Object.assign(rows[3].values[0], { note: 'Other: unrelated' })
+  const sheets = [invoices, sheet('Kunden', 0, customers), sheet('Einstellungen', 14, settings)]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ properties: { title: 'Test' }, sheets }))
+  const book = await readWorkbook('selected', 'mock')
+  assert.deepEqual(book.receipts, new Map([[11, new Set(['previous'])], [12, new Set(['current'])]]))
+  assert.equal(book.next, 14)
 })
 
 test('only use column B for receipts when explicitly reserved', async t => {

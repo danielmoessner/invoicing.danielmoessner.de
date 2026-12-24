@@ -4,7 +4,7 @@
 !index.html
 !tsconfig.json
 !vite.config.ts
-!public/mark.svg
+!public/invoicing.svg
 !public/*-LICENSE.txt
 !docker/
 !src/
