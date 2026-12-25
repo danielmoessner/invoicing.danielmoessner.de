@@ -99,6 +99,12 @@ test('redetection keeps a saved custom column if its header is unknown', () => {
   assert.deepEqual(matchTabs(['Cashflow'], { ...current, invoiceSheet: 'Custom' }, { invoiceSheet: 'Custom' }), {})
 })
 
+test('Unbezahlt matches the project total only when the header is unambiguous', () => {
+  const total = (row: string[]) => matchColumns({ projectSheet: 'Projekte' }, new Map([['Projekte', row]])).projectTotalColumn
+  assert.equal(total(['Projektname', 'unbezahlt', 'Abschlussdatum']), 'B')
+  assert.equal(total(['Gesamtbetrag', 'Unbezahlt']), undefined)
+})
+
 test('Projekte maps number, name, total and a custom skip column independently of customer and invoice fields', () => {
   const tabs = matchTabs(['Projekte', 'Kontakte', 'Cashflow'], defaultSources, {})
   const found = matchColumns(tabs, new Map([

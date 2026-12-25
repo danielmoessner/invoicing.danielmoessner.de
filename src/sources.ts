@@ -52,7 +52,7 @@ const aliases: Record<keyof Sources, string[]> = {
   receiptColumn: ['Vorgangs-ID', 'Invoicing-ID', 'Request ID'],
   projectNameColumn: ['Projektname', 'Projekt', 'Name', 'Projekttitel', 'Bezeichnung', 'Project name', 'Project'],
   projectNumberColumn: ['P#', '#', 'P-Nr.', 'Projekt-Nr.', 'Projektnummer', 'Projekt-ID', 'Projekt #', 'Project number', 'Project ID', 'Project #'],
-  projectTotalColumn: ['Total', 'Gesamt', 'Gesamtbetrag', 'Summe', 'Betrag', 'Gesamtpreis', 'Gesamtsumme', 'Projektwert', 'Auftragswert', 'Gesamt netto', 'Project total'],
+  projectTotalColumn: ['Total', 'Gesamt', 'Gesamtbetrag', 'Unbezahlt', 'Summe', 'Betrag', 'Gesamtpreis', 'Gesamtsumme', 'Projektwert', 'Auftragswert', 'Gesamt netto', 'Project total'],
   projectExcludeColumn: ['Abschlussdatum', 'Abgeschlossen am', 'Abschluss', 'Enddatum', 'Fertiggestellt am', 'Completion date', 'Completed at', 'End date', 'Closed at'],
   settingsKeyColumn: ['Feld', 'Schlüssel', 'Einstellung', 'Key', 'Field'],
   settingsValueColumn: ['Wert', 'Value'],
