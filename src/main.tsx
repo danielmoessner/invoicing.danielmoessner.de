@@ -6,12 +6,12 @@ import { Preview } from './preview.tsx'
 import { loadLogo } from './logo.ts'
 import { clearRedirect, finishRedirect, startRedirect, takeRedirect } from './oauth.ts'
 import { browserMeasure, layout } from './layout.ts'
-import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
+import { filename, invoiceNumber, matchesProject, newDraft, projectCompletion, validate, type Draft, type Invoice } from './invoice.ts'
 import {
   configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
   restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Access, type Connection, type Session,
 } from './google.ts'
-import { ApiError, detectSources, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
+import { ApiError, detectSources, projectTargets, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, suggestSources, validateSources, type Sources } from './sources.ts'
 import '@fontsource-variable/inter'
 import './style.css'
@@ -66,7 +66,7 @@ function SourceFields({ sources, found, change }: {
         {field(sheet, label + ' – Tabellenblatt', sheet !== 'projectSheet')}
       </label>
       {sheet === 'projectSheet' && <p class="project-help">{sources.projectSheet.trim()
-        ? 'Nur Zeilen mit leerer Filterspalte (z. B. Abschlussdatum) erscheinen unter Leistung. Der Gesamtbetrag ist der Netto-Einzelpreis.'
+        ? 'Nur Projekte mit leerer Filterspalte erscheinen unter Leistung. Heißt die Spalte „Abschlussdatum“, trägt Invoicing dort beim Download das Rechnungsdatum ein.'
         : 'Trage ein Blatt ein, um offene Projekte unter Leistung vorzuschlagen.'}</p>}
       {(sheet !== 'projectSheet' || sources.projectSheet.trim()) && <div class="columns">
         {fields.map(([key, name]) => <label key={key}>
@@ -343,7 +343,9 @@ function App() {
   async function reviewChanges(latest: Workbook, session: Session) {
     setPending(undefined)
     await refresh(latest, session)
-    setError('Daten in Google Sheets haben sich geändert. Bitte die aktualisierte Vorschau prüfen und noch einmal bestätigen.')
+    setError(!projectTargets(latest, projectCompletion(draft))
+      ? 'Ein gewähltes Projekt ist nicht mehr offen oder nicht eindeutig. Bitte das Projekt neu auswählen oder die Verknüpfung lösen.'
+      : 'Daten in Google Sheets haben sich geändert. Bitte die aktualisierte Vorschau prüfen und noch einmal bestätigen.')
   }
 
   async function submit() {
@@ -354,7 +356,8 @@ function App() {
     if (!session) return
     const name = filename(invoice)
 
-    // Check an uncertain write before attempting any new reservation.
+    // Generate the PDF first so the final read locates projects just before writing.
+    const pdf = pending?.pdf ?? await (await import('./pdf.ts')).makePDF(plan.pages, name, connection.logo)
     const live = await readWorkbook(session.id, session.token, book!.sources)
     if (pending && live.receipts.get(pending.reservation.number)?.has(pending.reservation.request))
       return finish(pending)
@@ -364,10 +367,9 @@ function App() {
         !live.customers.some(c => JSON.stringify(c) === JSON.stringify(invoice.customer)))
       return reviewChanges(live, session)
 
-    // Generate the complete document before consuming the number.
     const result = pending ?? {
-      name, pdf: await (await import('./pdf.ts')).makePDF(plan.pages, name, connection.logo),
-      reservation: { number: live.next, request: crypto.randomUUID(), target: live.target },
+      name, pdf,
+      reservation: { number: live.next, request: crypto.randomUUID(), target: live.target, completion: projectCompletion(draft) },
     }
     let changed
     try {
@@ -385,8 +387,9 @@ function App() {
   }
 
   function nextInvoice() {
-    const number = issued!.reservation.number
-    setConnection({ ...connection!, book: { ...book!, next: number + 1 } })
+    const { number, completion } = issued!.reservation
+    const projects = book!.projects.filter(project => !completion?.projects.some(ref => matchesProject(project, ref)))
+    setConnection({ ...connection!, book: { ...book!, projects, next: Math.max(book!.next, number + 1) } })
     setDraft(newDraft())
     setIssued(undefined)
     setMobilePreview(false)
@@ -481,7 +484,7 @@ function App() {
             </button>
           </div>
           <SourceFields sources={sources} found={scan?.found} change={(key, value) => {
-            if (value || key === 'customerNumberColumn' || key === 'receiptColumn' || key === 'projectSheet') edits.current[key] = value
+            if (value || optionalColumn(key) || key === 'projectSheet') edits.current[key] = value
             else delete edits.current[key]
             setSources({ ...sources, [key]: value })
             setConnectError('')
@@ -512,7 +515,7 @@ function App() {
     {issued && <Dialog>
       <div class="success"><Check /></div>
       <h2 id="modal-heading">Rechnung {invoiceNumber(issued.reservation.number)} erstellt</h2>
-      <p>Die Nummer ist in Google Sheets eingetragen. Du kannst dieselbe PDF hier erneut herunterladen.</p>
+      <p>{issued.reservation.completion ? 'Rechnungsnummer und Abschlussdatum sind in Google Sheets eingetragen.' : 'Die Nummer ist in Google Sheets eingetragen.'} Du kannst dieselbe PDF hier erneut herunterladen.</p>
       <button class="primary" onClick={nextInvoice}><FilePlus2 />Neue Rechnung</button>
       <button class="again" onClick={() => download(issued)}><Download size={17} />Erneut herunterladen</button>
     </Dialog>}

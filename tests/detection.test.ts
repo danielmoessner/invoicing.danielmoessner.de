@@ -108,18 +108,21 @@ test('Unbezahlt matches the project total only when the header is unambiguous', 
 test('Projekte maps number, name, total and a custom skip column independently of customer and invoice fields', () => {
   const tabs = matchTabs(['Projekte', 'Kontakte', 'Cashflow'], defaultSources, {})
   const found = matchColumns(tabs, new Map([
-    ['Projekte', ['P#', '', 'Projektname', 'Total', '', 'Abschlussdatum']],
+    ['Projekte', ['P#', 'Kunde', 'Projektname', 'Total', '', 'Abschlussdatum']],
     ['Kontakte', contacts], ['Cashflow', ['R#']],
   ]))
   const sources = validateSources(suggestSources(defaultSources, found, {}, true))
   assert.equal(sources.projectSheet, 'Projekte')
   assert.equal(sources.projectNumberColumn, 'A')
   assert.equal(sources.projectNameColumn, 'C')
+  assert.equal(sources.projectCustomerColumn, 'B')
   assert.equal(sources.projectTotalColumn, 'D')
   assert.equal(sources.projectExcludeColumn, 'F')
   assert.equal(sources.invoiceColumn, 'A')
   assert.equal(sources.customerNumberColumn, 'A')
   const changed = suggestSources(sources, found, { projectExcludeColumn: 'Z' }, false)
   assert.equal(changed.projectExcludeColumn, 'Z')
+  assert.equal(suggestSources(sources, found, { projectCustomerColumn: '' }, false).projectCustomerColumn, '')
+  assert.equal(matchColumns(tabs, new Map([['Projekte', ['Kundenname']]])).projectCustomerColumn, 'A')
   assert.deepEqual(matchTabs(['Projekte'], defaultSources, { projectSheet: '' }), {})
 })

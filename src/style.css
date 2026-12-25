@@ -196,6 +196,21 @@ h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.03em
 .project-name { min-width: 0; overflow-wrap: anywhere }
 .project-name small { display: block; font-size: 12px; margin-top: 3px; font-weight: 440; color: var(--subtle) }
 .project-total { white-space: nowrap; margin-left: auto; font-variant-numeric: tabular-nums }
+.project-link {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  border-radius: 7px;
+  padding: 3px 4px 3px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.project-link button { width: 26px; height: 26px; border-radius: 5px }
+.project-link button:hover { background: var(--accent-bg) }
 .unit-help {
   width: min(270px, 60vw);
   bottom: calc(100% + 7px);
@@ -407,6 +422,9 @@ dialog .primary { margin-top: 24px }
   .labels { display: none }
   .mobile-labels { display: grid; grid-column: 1 / 5; grid-template-columns: subgrid; color: var(--subtle); text-align: center; font-size: 12px; font-weight: 510; margin-top: 3px }
   .line .service { grid-column: 1 / 5; grid-row: 1 }
+  .project-link { grid-template-columns: auto 1fr auto; row-gap: 2px; padding-block: 6px }
+  .project-link span:last-of-type { grid-column: 2; color: var(--subtle) }
+  .project-link button { grid-column: 3; grid-row: 1 / 3; width: 32px; height: 32px }
   .line .delete { grid-column: 5; grid-row: 1 }
   .line .quantity { grid-column: 1 }
   .line .control { font-size: 14px }

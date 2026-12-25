@@ -1,6 +1,6 @@
 import { logoUrl } from './logo.ts'
-import { hundredths, type Customer, type Project, type Sender } from './invoice.ts'
-import { columnIndex, defaultSources, matchColumns, matchTabs, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
+import { hundredths, matchesProject, projectKey, type Customer, type Project, type ProjectRef, type Sender } from './invoice.ts'
+import { columnIndex, defaultSources, isCompletionDate, matchColumns, matchTabs, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
 
 type Rows = string[][]
 type LedgerTarget = { sheetId: number, column: number, receiptColumn: number | null }
@@ -46,18 +46,35 @@ function projectTotal(text: string) {
   return hundredths(amount)
 }
 
-export function readProjects([header = [], ...rows]: Rows, sources: Sources): Project[] {
+export function readProjects([header = [], ...rows]: Rows, sources: Sources, sheetId?: number): Project[] {
   const name = columnIndex(sources.projectNameColumn)
   const number = columnIndex(sources.projectNumberColumn)
   const total = columnIndex(sources.projectTotalColumn)
   const exclude = columnIndex(sources.projectExcludeColumn)
-  for (const column of [sources.projectNameColumn, sources.projectNumberColumn, sources.projectTotalColumn, sources.projectExcludeColumn]) {
-    if (!header[columnIndex(column)])
+  const customer = sources.projectCustomerColumn ? columnIndex(sources.projectCustomerColumn) : -1
+  for (const column of [sources.projectNameColumn, sources.projectNumberColumn, sources.projectTotalColumn, sources.projectExcludeColumn, sources.projectCustomerColumn]) {
+    if (column && !header[columnIndex(column)])
       throw new Error(`Im Blatt „${sources.projectSheet}“ fehlt die Überschrift in ${column}1.`)
   }
-  return rows.filter(row => row[name]?.trim() && !row[exclude]?.trim()).map(row => ({
-    name: row[name].trim(), number: row[number]?.trim() ?? '', total: projectTotal(row[total] ?? ''),
-  }))
+  const projects: Project[] = []
+  const counts = new Map<string, number>()
+  const dated = isCompletionDate(header[exclude])
+  rows.forEach((row, i) => {
+    if (!row[name]?.trim()) return
+    const project: Project = { name: row[name].trim(), number: row[number]?.trim() ?? '', total: projectTotal(row[total] ?? '') }
+    if (row[customer]?.trim()) project.customer = row[customer].trim()
+    // Include closed rows in the uniqueness check. A previous selection must
+    // never transfer to a different project that happens to look identical.
+    const id = projectKey(project)
+    counts.set(id, (counts.get(id) ?? 0) + 1)
+    if (row[exclude]?.trim()) return
+    if (dated && sheetId !== undefined) project.completion = { sheetId, column: exclude, rowIndex: i + 1 }
+    projects.push(project)
+  })
+  for (const project of projects) {
+    if (project.completion && counts.get(projectKey(project)) !== 1) project.completion.rowIndex = null
+  }
+  return projects
 }
 
 export function readSender(rows: Rows, sources = defaultSources): Sender {
@@ -100,7 +117,8 @@ export function readLedger([header = [], ...rows]: Rows, { invoiceSheet, invoice
 
 type Cell = {
   formattedValue?: string
-  effectiveValue?: { numberValue?: number }
+  userEnteredValue?: { formulaValue?: string }
+  effectiveValue?: { numberValue?: number, boolValue?: boolean }
   effectiveFormat?: { numberFormat?: { type: string } }
   note?: string
 }
@@ -180,7 +198,7 @@ export async function detectSources(id: string, token: string, current: Sources,
 export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {
   const sources = validateSources(input)
   const book: { properties: { title: string }, sheets: Sheet[] } = await getSpreadsheet(id, token,
-    'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,effectiveValue(numberValue),effectiveFormat(numberFormat(type)),note))))',
+    'properties(title),sheets(properties(title,sheetId),data(startColumn,rowData(values(formattedValue,userEnteredValue(formulaValue),effectiveValue(numberValue,boolValue),effectiveFormat(numberFormat(type)),note))))',
     sourceRanges(sources))
   const column = columnIndex(sources.invoiceColumn)
   const receiptColumn = sources.receiptColumn ? columnIndex(sources.receiptColumn) : null
@@ -205,7 +223,10 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
               const format = cell.effectiveFormat?.numberFormat?.type
               cells[start + j] = !format || format === 'NUMBER' || format === 'CURRENCY' ? number.toFixed(2) : ''
             }
-            if (start + j === projectExclude && number !== undefined) cells[start + j] = String(number)
+            if (start + j === projectExclude) {
+              const stored = number ?? cell.effectiveValue?.boolValue ?? cell.userEnteredValue?.formulaValue
+              if (stored !== undefined) cells[start + j] = String(stored)
+            }
           }
           if (title === sources.invoiceSheet && start + j === column && i > 0) invoiceCells.set(i, cell)
         })
@@ -215,6 +236,7 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
   }
   const customers = sheet(sources.customerSheet)
   const invoices = sources.invoiceSheet === sources.customerSheet ? customers : sheet(sources.invoiceSheet)
+  const projects = sources.projectSheet ? sheet(sources.projectSheet) : undefined
   const ledgerRows = invoices.rows.map((row, i) => {
     const cell = invoices.invoiceCells.get(i)
     if (!cell) return [row[column] ?? '']
@@ -226,14 +248,41 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
   return {
     title: book.properties.title, sources,
     customers: readCustomers(customers.rows, sources),
-    projects: sources.projectSheet ? readProjects(sheet(sources.projectSheet).rows, sources) : [],
+    projects: projects ? readProjects(projects.rows, sources, projects.sheetId) : [],
     sender: readSender(sheet(sources.settingsSheet).rows, sources),
     target: { sheetId: invoices.sheetId, column, receiptColumn },
     ...readLedger(ledgerRows, sources),
   }
 }
 
-export type Reservation = { number: number, request: string, target: LedgerTarget }
+type Completion = { date: string, projects: ProjectRef[] }
+export type Reservation = { number: number, request: string, target: LedgerTarget, completion?: Completion }
+
+export function projectTargets(book: Workbook, completion?: Completion) {
+  const targets = []
+  for (const ref of completion?.projects ?? []) {
+    const cell = book.projects.find(project => matchesProject(project, ref))?.completion
+    if (!cell?.rowIndex) return undefined
+    targets.push({ sheetId: cell.sheetId, rowIndex: cell.rowIndex, columnIndex: cell.column })
+  }
+  return targets
+}
+
+function projectWrites(book: Workbook, completion?: Completion) {
+  if (!completion) return []
+  // Sheets dates are whole days since 1899-12-30. Parse the ISO date in UTC.
+  const serial = (Date.parse(completion.date) - Date.UTC(1899, 11, 30)) / 86400000
+  if (!Number.isInteger(serial)) return undefined
+  return projectTargets(book, completion)?.map(start => ({
+    updateCells: {
+      start, fields: 'userEnteredValue,userEnteredFormat.numberFormat',
+      rows: [{ values: [{
+        userEnteredValue: { numberValue: serial },
+        userEnteredFormat: { numberFormat: { type: 'DATE', pattern: 'dd.mm.yyyy' } },
+      }] }],
+    },
+  }))
+}
 
 function lockId(number: number) {
   return 1000000000 + number
@@ -291,7 +340,7 @@ async function writeBatch(url: string, token: string, requests: readonly object[
   if (!response.ok) {
     const { error } = await response.json().catch(() => ({}))
     const detail = response.status === 400 || response.status === 409
-      ? 'Google Sheets konnte Zeile 2 nicht schreiben. ' + (error?.message || 'Bitte die Schreibrechte und den Blattschutz prüfen.')
+      ? 'Google Sheets konnte die Rechnung nicht eintragen. ' + (error?.message || 'Bitte die Schreibrechte und den Blattschutz prüfen.')
       : undefined
     throw new ApiError(response.status, error?.details?.[0]?.reason, detail)
   }
@@ -302,8 +351,11 @@ async function writeBatch(url: string, token: string, requests: readonly object[
 export async function reserve(id: string, token: string, reservation: Reservation, live: Workbook): Promise<Workbook | undefined> {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`
   const { requests } = reservationBatch(reservation)
+  const dates = projectWrites(live, reservation.completion)
+  if (!dates) return live
   try {
-    await writeBatch(url, token, requests)
+    // Write dates before inserting row 2 in case projects and invoices share a tab.
+    await writeBatch(url, token, [...dates, ...requests])
   } catch (error) {
     if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error
     const lock = await findLock(url, token, reservation)
@@ -314,10 +366,13 @@ export async function reserve(id: string, token: string, reservation: Reservatio
     if (latest.next !== reservation.number || JSON.stringify(latest.target) !== JSON.stringify(reservation.target) ||
         JSON.stringify(latest.sender) !== JSON.stringify(live.sender) ||
         JSON.stringify(latest.customers) !== JSON.stringify(live.customers)) return latest
+    const retryDates = projectWrites(latest, reservation.completion)
+    if (!retryDates) return latest
     // Remove only the observed generation. If another tab already replaced
     // it, the unique ID still conflicts and Sheets rolls back the entire batch.
     await writeBatch(url, token, [
       { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: lock } } },
+      ...retryDates,
       ...requests,
     ])
   }

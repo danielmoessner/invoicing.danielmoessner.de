@@ -119,6 +119,7 @@ While connected, use **Datenquellen → Spalten erkennen** after moving columns.
 | Projekte | Projektnummer | Empty | `projectNumberColumn` |
 | Projekte | Gesamtbetrag | Empty | `projectTotalColumn` |
 | Projekte | Ausblenden, wenn befüllt | Empty | `projectExcludeColumn` |
+| Projekte | Kunde (optional) | Empty | `projectCustomerColumn` |
 | Absenderdaten | Feld | A | `settingsKeyColumn` |
 | Absenderdaten | Wert | B | `settingsValueColumn` |
 
@@ -130,14 +131,18 @@ Change sheet names and column letters under **Datenquellen**. The app remembers 
 
 - **Kunden** reads the selected columns. Format postal codes and customer numbers as plain text to keep leading zeros. Email values can be blank. Clear the customer number field if you have no such column.
 - **Rechnungen** inserts a full row directly below the header on each new invoice. The number goes into the selected column in row 2. All existing data rows shift down by one, including any customer rows on a shared tab. Customers and invoices can share a tab if they use different columns. Rows without a name are ignored by the customer list.
-- **Projekte** is optional. Leave the tab name blank for free text only. To add suggestions, enter the tab name and run **Spalten erkennen**. Check all four columns and save. Only named projects with a blank cell in the **Ausblenden, wenn befüllt** column (such as **Abschlussdatum**) appear. The app never writes project data.
+- **Projekte** is optional. Leave the tab name blank for free text only. To add suggestions, enter the tab name and run **Spalten erkennen**. Check the four required columns and optionally map **Kunde**. Only named projects with a blank cell in **Ausblenden, wenn befüllt** appear. Map that field to **Abschlussdatum** to record the invoice date when issuing an invoice. Other filter columns remain read-only.
 - **Einstellungen** uses a separate tab with one setting per row. Enter the setting name in the **Feld** column and its content in the **Wert** column.
 
 Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank** and **IBAN**. **Telefon**, **Website**, **BIC**, **Rechnungstext** and **Logo-URL** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
 
 ### Project suggestions
 
-Type a project name or number in **Leistung** and select a suggestion with the mouse or arrow keys and Enter. This fills the description with the name and number and the net unit price with the project total. Quantity, unit and VAT stay unchanged. For the entire project at the quoted total, use quantity 1. Both fields remain editable. Missing or invalid totals clear the price for manual entry. Use **Tabelle neu laden** to refresh suggestions.
+Type a project name, number or customer in **Leistung**. Choose a suggestion with the mouse or arrow keys and Enter. The project name and number fill the description. The project total (including a column called **Unbezahlt**) fills the net unit price. The invoice recipient, quantity, unit and VAT stay unchanged. Use quantity 1 to invoice the whole project at the quoted total. Missing or invalid totals clear the price for manual entry.
+
+When the filter header is **Abschlussdatum**, the link below the line shows the project and its planned completion date. Editing the description or price keeps the link. Use **×** to detach the project while keeping the line, or clear the description. Free text alone never closes a project.
+
+**PDF herunterladen** prepares the PDF and rereads the project rows. The name, number and mapped customer must still identify one open project. Missing, closed or ambiguous projects stop the write for review. Avoid sorting or editing the sheet while the download is processing. The app writes **Rechnungsdatum** once per linked project in the same Sheets batch as the invoice number, then starts the browser download. Cancelling the browser save dialog does not undo that batch. **Erneut herunterladen** only downloads another copy.
 
 ### Invoice text
 

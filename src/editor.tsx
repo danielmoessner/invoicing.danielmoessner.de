@@ -1,4 +1,4 @@
-import { CalendarDays, Check, ChevronDown, Plus, Search, Trash2 } from 'lucide-preact'
+import { CalendarDays, Check, ChevronDown, Link2, Plus, Search, Trash2, X } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { blankItem, euros, germanDate, hundredths, projectFields, totals, type Customer, type Draft, type Item, type Project } from './invoice.ts'
 
@@ -107,7 +107,7 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
   const options = unit ? units : projects
   const matches = !query ? options : options.filter(option => typeof option === 'string'
     ? option.toLowerCase().startsWith(query)
-    : `${option.name} ${option.number}`.toLowerCase().includes(query))
+    : `${option.name} ${option.number} ${option.customer ?? ''}`.toLowerCase().includes(query))
   const open = query !== undefined && matches.length > 0
 
   useEffect(() => {
@@ -120,6 +120,7 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
     setQuery(text.trim().toLowerCase())
   }
   function choose(option: string | Project) {
+    if (typeof option !== 'string' && option.completion?.rowIndex === null) return
     update(typeof option === 'string' ? { unit: option } : projectFields(option))
     setQuery(undefined)
   }
@@ -139,7 +140,7 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
     onBlur() { setQuery(undefined) },
     onInput(e: Event) {
       const text = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value
-      update(unit ? { unit: text } : { description: text })
+      update(unit ? { unit: text } : { description: text, project: text.trim() ? item.project : undefined })
       show(text)
     },
     onKeyDown(e: KeyboardEvent) {
@@ -173,9 +174,13 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
       <div class="suggest-menu" role="listbox" aria-label={listLabel} id={id} ref={menu}>
         {matches.map((option, i) => <button key={i} type="button" role="option" tabIndex={-1}
           id={`${id}-${i}`} class={active === i ? 'highlight' : ''} aria-selected={active === i}
+          disabled={typeof option !== 'string' && option.completion?.rowIndex === null}
           onMouseDown={e => e.preventDefault()} onClick={() => choose(option)}>
           {typeof option === 'string' ? option : <>
-            <span class="project-name">{option.name}{option.number && <small>{option.number}</small>}</span>
+            <span class="project-name">{option.name}
+              {(option.customer || option.number) && <small>{[option.customer, option.number].filter(Boolean).join(' · ')}</small>}
+              {option.completion?.rowIndex === null && <small>Projekt nicht eindeutig</small>}
+            </span>
             <span class="project-total">{option.total === null ? 'Preis offen' : euros(option.total)}</span>
           </>}
         </button>)}
@@ -184,7 +189,7 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
   </div>
 }
 
-function Line({ remove, ...props }: LineProps & { remove?: () => void }) {
+function Line({ remove, date, ...props }: LineProps & { date: string, remove?: () => void }) {
   const { item, index, update } = props
   const label = (name: string) => `${name}, Position ${index + 1}`
   return <div class="line">
@@ -206,6 +211,13 @@ function Line({ remove, ...props }: LineProps & { remove?: () => void }) {
       {[19, 7, 0].map(rate => <option value={rate}>{rate}%</option>)}
     </select><ChevronDown size={14} /></span>
     <button class="delete" disabled={!remove} title={`Position ${index + 1} löschen`} onClick={remove}><Trash2 size={16} /></button>
+    {item.project && <div class="project-link">
+      <Link2 size={15}/>
+      <span>{[item.project.name, item.project.number, item.project.customer].filter(Boolean).join(' · ')}</span>
+      <span>Abschlussdatum {germanDate(date) || 'TT.MM.JJJJ'}</span>
+      <button type="button" aria-label={label('Projektverknüpfung lösen')} title="Projektverknüpfung lösen"
+        onClick={() => update({ project: undefined })}><X size={14}/></button>
+    </div>}
   </div>
 }
 
@@ -226,7 +238,7 @@ export function Editor({ draft, customers, projects, change }: {
       <div class="line labels" aria-hidden="true">
         <span>Beschreibung</span><span>Menge</span><span>Einheit</span><span>Preis (€)</span><span>USt.</span>
       </div>
-      {items.map((item, index) => <Line item={item} index={index} projects={projects}
+      {items.map((item, index) => <Line item={item} index={index} projects={projects} date={date}
         update={patch => change({ items: items.map((old, i) => i === index ? { ...old, ...patch } : old) })}
         remove={items.length > 1 ? () => change({ items: items.filter((_, i) => i !== index) }) : undefined}
       />)}

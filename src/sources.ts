@@ -15,6 +15,7 @@ export const sourceGroups = [
     fields: [
       ['projectNameColumn', 'Projektname'], ['projectNumberColumn', 'Projektnummer'],
       ['projectTotalColumn', 'Gesamtbetrag'], ['projectExcludeColumn', 'Ausblenden, wenn befüllt'],
+      ['projectCustomerColumn', 'Kunde'],
     ],
   },
   {
@@ -32,7 +33,7 @@ export const defaultSources: Sources = {
   customerSheet: 'Kunden', nameColumn: 'A', streetColumn: 'B', zipColumn: 'C',
   cityColumn: 'D', emailColumn: 'E', customerNumberColumn: 'F',
   invoiceSheet: 'Rechnungen', invoiceColumn: 'A', receiptColumn: '',
-  projectSheet: '', projectNameColumn: '', projectNumberColumn: '', projectTotalColumn: '', projectExcludeColumn: '',
+  projectSheet: '', projectNameColumn: '', projectNumberColumn: '', projectTotalColumn: '', projectExcludeColumn: '', projectCustomerColumn: '',
   settingsSheet: 'Einstellungen', settingsKeyColumn: 'A', settingsValueColumn: 'B',
 }
 
@@ -52,6 +53,7 @@ const aliases: Record<keyof Sources, string[]> = {
   receiptColumn: ['Vorgangs-ID', 'Invoicing-ID', 'Request ID'],
   projectNameColumn: ['Projektname', 'Projekt', 'Name', 'Projekttitel', 'Bezeichnung', 'Project name', 'Project'],
   projectNumberColumn: ['P#', '#', 'P-Nr.', 'Projekt-Nr.', 'Projektnummer', 'Projekt-ID', 'Projekt #', 'Project number', 'Project ID', 'Project #'],
+  projectCustomerColumn: ['Kunde', 'Kundenname', 'Auftraggeber', 'Customer', 'Customer name', 'Client', 'Client name'],
   projectTotalColumn: ['Total', 'Gesamt', 'Gesamtbetrag', 'Unbezahlt', 'Summe', 'Betrag', 'Gesamtpreis', 'Gesamtsumme', 'Projektwert', 'Auftragswert', 'Gesamt netto', 'Project total'],
   projectExcludeColumn: ['Abschlussdatum', 'Abgeschlossen am', 'Abschluss', 'Enddatum', 'Fertiggestellt am', 'Completion date', 'Completed at', 'End date', 'Closed at'],
   settingsKeyColumn: ['Feld', 'Schlüssel', 'Einstellung', 'Key', 'Field'],
@@ -60,6 +62,11 @@ const aliases: Record<keyof Sources, string[]> = {
 
 function normalized(text: string) {
   return text.toLowerCase().replaceAll('ß', 'ss').replace(/[\s._\-/]/g, '')
+}
+
+// Other filter columns (e.g. "Archiv") are read-only.
+export function isCompletionDate(header: string) {
+  return normalized(header) === 'abschlussdatum'
 }
 
 function uniqueMatch(values: string[], names: string[]) {
@@ -118,8 +125,8 @@ export function suggestSources(current: Sources, found: Partial<Sources>, edits:
   return { ...next, ...edits }
 }
 
-export function optionalColumn(key: Column) {
-  return key === 'customerNumberColumn' || key === 'receiptColumn'
+export function optionalColumn(key: keyof Sources) {
+  return key === 'customerNumberColumn' || key === 'receiptColumn' || key === 'projectCustomerColumn'
 }
 
 export function columnIndex(letter: string) {

@@ -25,19 +25,44 @@ export type Sender = {
 
 export type Item = {
   description: string
+  project?: ProjectRef
   quantity: string
   unit: string
   price: string
   vat: number
 }
 
-export type Project = { name: string, number: string, total: number | null }
+// A draft retains the chosen identity, never a row number from an old read.
+type ProjectIdentity = { name: string, number: string, customer?: string }
+export type ProjectRef = ProjectIdentity & { sheetId: number, column: number }
+export type Project = ProjectIdentity & {
+  total: number | null
+  completion?: { sheetId: number, column: number, rowIndex: number | null }
+}
 
-export function projectFields({ name, number, total }: Project): Pick<Item, 'description' | 'price'> {
+export function projectFields({ name, number, customer, total, completion }: Project): Pick<Item, 'description' | 'price' | 'project'> {
   return {
     description: number ? `${name} (${number})` : name,
     price: total === null ? '' : (total / 100).toFixed(2).replace('.', ','),
+    project: completion && { name, number, customer, sheetId: completion.sheetId, column: completion.column },
   }
+}
+
+export function projectKey({ number, name, customer }: ProjectIdentity) {
+  return JSON.stringify([number, name, customer])
+}
+
+export function matchesProject(project: Project, ref: ProjectRef) {
+  return project.completion?.sheetId === ref.sheetId && project.completion.column === ref.column &&
+    projectKey(project) === projectKey(ref)
+}
+
+export function projectCompletion({ items, date }: Draft) {
+  const projects = new Map<string, ProjectRef>()
+  for (const { project } of items) {
+    if (project) projects.set(JSON.stringify([project.sheetId, project.column, projectKey(project)]), project)
+  }
+  return projects.size ? { date, projects: [...projects.values()] } : undefined
 }
 
 export type Draft = {

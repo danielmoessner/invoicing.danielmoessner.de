@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultSources, sourceRanges, validateSources } from '../src/sources.ts'
+import { blankItem, newDraft, projectCompletion, projectFields, type Project } from '../src/invoice.ts'
 import { readCustomers, readLedger, readProjects, readSender, readWorkbook, reserve, reservationBatch } from '../src/sheets.ts'
 
 const customers = [
@@ -352,6 +353,101 @@ const projectSources = {
   ...defaultSources, projectSheet: 'Projekte', projectNameColumn: 'B', projectNumberColumn: 'A',
   projectTotalColumn: 'D', projectExcludeColumn: 'E',
 }
+
+const mappedProjects = { ...projectSources, projectCustomerColumn: 'C' }
+const projectHeader = ['P#', 'Projektname', 'Kunde', 'Unbezahlt', 'Abschlussdatum']
+const shop = ['007', 'Shop', 'Nord', '125,50', '']
+const otherShop = ['008', 'Shop', 'Süd', '125,50', '']
+
+function selected(...projects: Project[]) {
+  const items = projects.map(project => ({ ...blankItem(), ...projectFields(project) }))
+  return projectCompletion({ ...newDraft(), date: '2026-11-28', serviceDate: '2026-10-10', items })
+}
+
+function projectBook(rows: string[][]) {
+  return { properties: { title: 'Test' }, sheets: [
+    sheet('Kunden', 0, customers), sheet('Rechnungen', 42, [['R#'], ['388']]),
+    sheet('Projekte', 8, rows), sheet('Einstellungen', 14, settings),
+  ] }
+}
+
+test('a linked invoice uses the latest project row and writes a real invoice date once with the invoice number', async t => {
+  const chosen = readProjects([projectHeader, shop, otherShop], mappedProjects, 8)[0]
+  assert.equal(chosen.customer, 'Nord')
+  const completion = selected(chosen, chosen)
+  assert.equal(completion?.projects.length, 1)
+  assert.equal(completion?.date, '2026-11-28')
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (init.method !== 'POST') {
+      assert.ok(new URL(url).searchParams.getAll('ranges').includes("'Projekte'!A:E"))
+      return Response.json(projectBook([projectHeader, otherShop, [], ['009', 'Shop', 'Nord', '125,50', '01.10.2026'], shop]))
+    }
+    const { requests } = JSON.parse(String(init.body))
+    assert.equal(requests.length, 4)
+    assert.deepEqual(requests[0].updateCells, {
+      start: { sheetId: 8, rowIndex: 4, columnIndex: 4 },
+      fields: 'userEnteredValue,userEnteredFormat.numberFormat',
+      rows: [{ values: [{ userEnteredValue: { numberValue: 46354 },
+        userEnteredFormat: { numberFormat: { type: 'DATE', pattern: 'dd.mm.yyyy' } } }] }],
+    })
+    assert.equal(requests[1].insertDimension.range.sheetId, 42)
+    assert.equal(requests[3].updateCells.rows[0].values[0].userEnteredValue.numberValue, 389)
+    return Response.json({})
+  })
+  const live = await readWorkbook('selected', 'mock', mappedProjects)
+  assert.equal(await reserve('selected', 'mock', { ...attempt, target: live.target, completion }, live), undefined)
+  assert.equal(mock.mock.callCount(), 2)
+})
+
+test('different clients distinguish projects, and manual text and custom filters never close one', () => {
+  const projects = readProjects([projectHeader, shop, ['007', 'Shop', 'Süd', '125,50', '']], mappedProjects, 8)
+  assert.deepEqual(selected(...projects)?.projects.map(p => p.customer), ['Nord', 'Süd'])
+  assert.deepEqual(projects.map(p => p.completion?.rowIndex), [1, 2])
+  const duplicates = readProjects([projectHeader, shop, shop, otherShop], mappedProjects, 8)
+  assert.deepEqual(duplicates.map(p => p.completion?.rowIndex), [null, null, 3])
+  const line = { ...blankItem(), ...projectFields(projects[0]) }
+  const edited = { ...line, price: '12,00', description: 'Zusatzarbeiten' }
+  assert.deepEqual(projectCompletion({ ...newDraft(), items: [edited] })?.projects, [line.project])
+  assert.equal(projectCompletion({ ...newDraft(), items: [{ ...line, project: undefined }] }), undefined)
+  const custom = readProjects([[...projectHeader.slice(0, 4), 'Archiv'], shop], mappedProjects, 8)
+  assert.equal(selected(...custom), undefined)
+})
+
+test('no invoice or date is written if a selected project is closed, ambiguous, missing, moved to a different sheet or protected by a formula', async t => {
+  const completion = selected(...readProjects([projectHeader, shop, otherShop], mappedProjects, 8))
+  const withFormula = projectBook([projectHeader, shop, otherShop])
+  Object.assign(withFormula.sheets[2].data[0].rowData[1].values[4], { userEnteredValue: { formulaValue: '=""' } })
+  const replaced = projectBook([projectHeader, shop, otherShop])
+  replaced.sheets[2].properties.sheetId = 24
+  let current = withFormula
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json(current))
+  const closed = [...shop.slice(0, 4), '01.12.2026']
+  for (const data of [withFormula, replaced, projectBook([projectHeader, otherShop]),
+    projectBook([projectHeader, closed, otherShop]), projectBook([projectHeader, shop, shop, otherShop]),
+    projectBook([projectHeader, shop, closed, otherShop]), projectBook([[...projectHeader.slice(0, 4), 'Status'], shop, otherShop])]) {
+    current = data
+    const live = await readWorkbook('selected', 'mock', mappedProjects)
+    assert.equal(await reserve('selected', 'mock', { ...attempt, target: live.target, completion }, live), live)
+  }
+  assert.equal(mock.mock.callCount(), 7)
+})
+
+test('an invoice lock retry rechecks the project and uses the new row after sorting', async t => {
+  const writes: ReturnType<typeof JSON.parse>[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.includes('/developerMetadata/')) return Response.json(legacy)
+    if (init.method !== 'POST') return Response.json(projectBook(writes.length
+      ? [projectHeader, otherShop, shop] : [projectHeader, shop, otherShop]))
+    writes.push(JSON.parse(String(init.body)).requests)
+    return Response.json({}, { status: writes.length === 1 ? 409 : 200 })
+  })
+  const live = await readWorkbook('selected', 'mock', mappedProjects)
+  const completion = selected(live.projects[0])
+  await reserve('selected', 'mock', { ...attempt, target: live.target, completion }, live)
+  assert.equal(writes.length, 2)
+  assert.equal(writes[0][0].updateCells.start.rowIndex, 1)
+  assert.equal(writes[1][1].updateCells.start.rowIndex, 2)
+})
 
 test('project suggestions ignore any populated filter, skip empty names and preserve project numbers', () => {
   const header = ['#', 'Projekt', 'Status', 'Total', 'Abschlussdatum']
