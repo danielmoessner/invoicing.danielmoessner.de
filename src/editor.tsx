@@ -210,7 +210,7 @@ function Line({ remove, date, ...props }: LineProps & { date: string, remove?: (
       onChange={e => update({ vat: Number(e.currentTarget.value) })}>
       {[19, 7, 0].map(rate => <option value={rate}>{rate}%</option>)}
     </select><ChevronDown size={14} /></span>
-    <button class="delete" disabled={!remove} title={`Position ${index + 1} löschen`} onClick={remove}><Trash2 size={16} /></button>
+    {remove && <button class="delete" type="button" title={`Position ${index + 1} löschen`} onClick={remove}><Trash2 size={16} /></button>}
     {item.project && <div class="project-link">
       <Link2 size={15}/>
       <span>{[item.project.name, item.project.number, item.project.customer].filter(Boolean).join(' · ')}</span>

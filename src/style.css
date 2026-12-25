@@ -149,8 +149,9 @@ label { display: block; font-size: 13px; font-weight: 550; color: #323b4c; line-
 h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.03em }
 .mobile-labels { display: none }
 .line {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 11% 98px 16.5% 13% 24px;
+  grid-template-columns: minmax(0, 1fr) 11% 98px 16.5% 13%;
   gap: 9px;
   margin-top: 11px;
   align-items: start;
@@ -234,9 +235,9 @@ h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.03em
   border: solid #cbd6db;
   border-width: 0 1px 1px 0;
 }
-.delete { height: 42px; color: #929bac }
-.delete:hover:not(:disabled) { color: #da4040 }
-.delete:disabled { visibility: hidden }
+/* Keep USt. flush with the form edge even when a row can be removed. */
+.delete { position: absolute; top: 0; left: 100%; width: min(32px, var(--pad)); height: 42px; color: #929bac }
+.delete:hover { color: #da4040 }
 .add { font-size: 13.5px; font-weight: 560; color: var(--accent-text); margin-top: 17px; gap: 6px; min-height: 25px }
 .add:hover { color: #603700 }
 .add svg { stroke-width: 2.1 }
@@ -363,7 +364,7 @@ dialog .primary { margin-top: 24px }
 @media (max-width: 1230px) {
   :root { --pad: 32px }
   main { grid-template-columns: 54% 46% }
-  .line { gap: 7px; grid-template-columns: minmax(0, 1fr) 54px 98px 75px 62px 20px }
+  .line { gap: 7px; grid-template-columns: minmax(0, 1fr) 54px 98px 75px 62px }
   .line .control { padding-inline: 8px; font-size: 13px }
   .vat svg { right: 6px }
   .viewport { padding-inline: 5% }
@@ -418,14 +419,15 @@ dialog .primary { margin-top: 24px }
   .account { gap: 7px }
   h1 { font-size: 25px }
   .customer-button { height: 62px }
-  .line { grid-template-columns: 1fr clamp(86px, 26vw, 100px) 1.48fr 1.2fr 24px; gap: 7px; margin-top: 14px }
+  .line { grid-template-columns: 1fr clamp(86px, 26vw, 100px) 1.48fr 1.2fr; gap: 7px; margin-top: 14px }
   .labels { display: none }
   .mobile-labels { display: grid; grid-column: 1 / 5; grid-template-columns: subgrid; color: var(--subtle); text-align: center; font-size: 12px; font-weight: 510; margin-top: 3px }
   .line .service { grid-column: 1 / 5; grid-row: 1 }
   .project-link { grid-template-columns: auto 1fr auto; row-gap: 2px; padding-block: 6px }
   .project-link span:last-of-type { grid-column: 2; color: var(--subtle) }
   .project-link button { grid-column: 3; grid-row: 1 / 3; width: 32px; height: 32px }
-  .line .delete { grid-column: 5; grid-row: 1 }
+  .line:has(.delete) .service { margin-right: 36px }
+  .delete { left: auto; right: 0; width: 32px }
   .line .quantity { grid-column: 1 }
   .line .control { font-size: 14px }
   .add { margin-top: 15px }
