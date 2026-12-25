@@ -138,7 +138,9 @@ Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **
 
 ### Project suggestions
 
-Type a project name, number or customer in **Leistung**. Choose a suggestion with the mouse or arrow keys and Enter. The project name and number fill the description. The project total (including a column called **Unbezahlt**) fills the net unit price. The invoice recipient, quantity, unit and VAT stay unchanged. Use quantity 1 to invoice the whole project at the quoted total. Missing or invalid totals clear the price for manual entry.
+Type a project name, number or customer in **Leistung**. Each suggestion shows the project name with **123 - Customer Name** underneath. When the **Kunde** mapping is blank, opening or reloading the workbook checks the project header row for a unique customer column and remembers the match. A manually entered column letter takes priority.
+
+Choose a suggestion with the mouse or arrow keys and Enter. The project name and number fill the description. The project total (including a column called **Unbezahlt**) fills the net unit price. The invoice recipient, quantity, unit and VAT stay unchanged. Use quantity 1 to invoice the whole project at the quoted total. Missing or invalid totals clear the price for manual entry.
 
 When the filter header is **Abschlussdatum**, the link below the line shows the project and its planned completion date. Editing the description or price keeps the link. Use **×** to detach the project while keeping the line, or clear the description. Free text alone never closes a project.
 

@@ -11,7 +11,7 @@ import {
   configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
   restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Access, type Connection, type Session,
 } from './google.ts'
-import { ApiError, detectSources, projectTargets, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
+import { ApiError, detectSources, openWorkbook, projectTargets, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, suggestSources, validateSources, type Sources } from './sources.ts'
 import '@fontsource-variable/inter'
 import './style.css'
@@ -55,7 +55,7 @@ function SourceFields({ sources, found, change }: {
     const detected = found?.[key] === sources[key]
     return <input class={detected ? 'control detected' : 'control'} required={required}
       aria-label={label} title={detected ? 'Automatisch erkannt' : undefined} autoComplete="off" spellcheck={false}
-      placeholder={column ? '–' : key === 'projectSheet' ? 'z. B. Projekte' : 'Blattname'} value={sources[key]}
+      placeholder={key === 'projectCustomerColumn' ? 'Auto' : column ? '–' : key === 'projectSheet' ? 'z. B. Projekte' : 'Blattname'} value={sources[key]}
       onInput={e => change(key, column ? e.currentTarget.value.toUpperCase() : e.currentTarget.value)}/>
   }
   return <div class="sources">
@@ -129,9 +129,8 @@ function App() {
       // Reopen only the workbook that owned this draft. Never replay a
       // download or a Sheets write as a side effect of returning from Google.
       const session = { ...access, id: resume.id }
-      const book = await readWorkbook(session.id, session.token, resume.sources)
+      const book = await openWorkbook(session.id, session.token, resume.sources)
       await openSheet({ session, book })
-      remember(session, book.sources)
       const customer = book.customers.find(c => JSON.stringify(c) === JSON.stringify(resume.draft.customer))
       setDraft({ ...resume.draft, customer })
       if (resume.pending) {
@@ -286,9 +285,18 @@ function App() {
 
   async function openSheet(selected: Connection) {
     setConnection({ ...selected, logo: await loadLogo(selected.book.sender.logoUrl) })
+    remember(selected.session, selected.book.sources)
     setLink('')
     setDraft(newDraft())
     setMobilePreview(false)
+  }
+
+  async function reloadSheet(current: LoadedConnection, mapping = current.book.sources) {
+    const session = await sessionFor(current)
+    if (!session) return
+    const updated = await openWorkbook(session.id, session.token, mapping)
+    await refresh(updated, session)
+    remember(session, updated.sources)
   }
 
   async function connect(target = link, input = sources, auth = access) {
@@ -297,21 +305,17 @@ function App() {
     try {
       const mapping = validateSources(input)
       if (connection) {
-        const session = await sessionFor(connection)
-        if (!session) return
-        await refresh(await readWorkbook(session.id, session.token, mapping), session)
-        remember(session, mapping)
+        await reloadSheet(connection, mapping)
         closeSources()
         return
       }
       setDialog(null)
       const session = scan?.session
       const selected = session && session.expires > Date.now()
-        ? { session, book: await readWorkbook(session.id, session.token, mapping) }
+        ? { session, book: await openWorkbook(session.id, session.token, mapping) }
         : await connectSheet(config, target, mapping, auth)
       if (!selected) return setDialog('connect')
       await openSheet(selected)
-      remember(selected.session, selected.book.sources)
       closeSources()
     } catch (e) {
       sourceError(e)
@@ -408,11 +412,9 @@ function App() {
           prefill()
           setDialog('connect')
         }}><SlidersHorizontal size={17}/><span>Datenquellen</span></button>
-        <button title="Tabelle neu laden" disabled={busy || !!pending} onClick={() => run(async () => {
-          const session = await sessionFor(connection)
-          if (!session) return
-          await refresh(await readWorkbook(session.id, session.token, connection.book.sources), session)
-        })}><RefreshCw size={17} /></button>
+        <button title="Tabelle neu laden" disabled={busy || !!pending} onClick={() => run(() => reloadSheet(connection))}>
+          <RefreshCw size={17} />
+        </button>
         <button title="Verbindung trennen" disabled={busy || !!pending} onClick={() => setDialog('disconnect')}><LogOut size={17}/></button>
       </div>
     </header>

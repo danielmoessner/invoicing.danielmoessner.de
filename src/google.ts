@@ -1,4 +1,4 @@
-import { ApiError, readWorkbook, type Workbook } from './sheets.ts'
+import { ApiError, openWorkbook, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, validateSources, type Sources } from './sources.ts'
 import type { Access } from './oauth.ts'
 
@@ -92,7 +92,7 @@ export async function restoreConnection(config: Config): Promise<Connection | un
     return
   }
   try {
-    const book = await readWorkbook(session.id, session.token, saved.sources)
+    const book = await openWorkbook(session.id, session.token, saved.sources)
     return { session, book }
   } catch (error) {
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) forgetSession()
@@ -137,7 +137,7 @@ async function loadPicker() {
 export async function connectSheet(config: Config, link = config.spreadsheetId ?? '', input = configuredSources(config), access?: Access): Promise<Connection | null> {
   const sources = validateSources(input)
   return withSheet(config, link, async session => ({
-    session, book: await readWorkbook(session.id, session.token, sources),
+    session, book: await openWorkbook(session.id, session.token, sources),
   }), access)
 }
 

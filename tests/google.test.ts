@@ -257,3 +257,40 @@ test('mappings predating projects still load, and configured projects survive a 
   saveSources('existing', configured)
   assert.deepEqual(loadSources()?.sources, configured)
 })
+
+test('a saved project mapping without Kunde discovers only the missing customer column on reload', async t => {
+  const saved = storage(t, 'localStorage')
+  storage(t, 'sessionStorage')
+  const { projectCustomerColumn: _, ...old } = defaultSources
+  const sources = { ...old, projectSheet: "Team's Projekte", projectNameColumn: 'B',
+    projectNumberColumn: 'A', projectTotalColumn: 'C', projectExcludeColumn: 'D' }
+  saved.set('faktura.sources.v1', JSON.stringify({ id: 'existing', sources }))
+  saveSession(config, { ...auth, id: 'existing' })
+  const header = ['P#', 'Projektname', 'Unbezahlt', 'Abschlussdatum', 'Kunde']
+  const row = ['123', 'Website', '250', '', 'Nordlicht GmbH']
+  const grid = (rows: string[][]) => ({
+    properties: { title: sources.projectSheet, sheetId: 7 },
+    data: [{ rowData: rows.map(cells => ({ values: cells.map(formattedValue => ({ formattedValue })) })) }],
+  })
+  let scans = 0
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const ranges = new URL(url).searchParams.getAll('ranges')
+    if (ranges.length === 1) {
+      assert.deepEqual(ranges, ["'Team''s Projekte'!1:1"])
+      scans++
+      return Response.json({ sheets: [grid([header])] })
+    }
+    assert.ok(ranges.includes("'Team''s Projekte'!A:E"))
+    const data = await sheetResponse().json()
+    data.sheets.push(grid([header, row]))
+    return Response.json(data)
+  })
+  const restored = await restoreConnection(config)
+  assert.ok(restored)
+  assert.deepEqual(restored.book.sources, { ...sources, projectCustomerColumn: 'E' })
+  assert.equal(restored.book.projects[0].number, '123')
+  assert.equal(restored.book.projects[0].customer, 'Nordlicht GmbH')
+  saveSources('existing', restored.book.sources)
+  assert.equal((await restoreConnection(config))?.book.projects[0].customer, 'Nordlicht GmbH')
+  assert.equal(scans, 1)
+})

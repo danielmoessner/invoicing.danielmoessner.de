@@ -179,6 +179,10 @@ export async function detectSources(id: string, token: string, current: Sources,
   const list: { sheets: { properties: { title: string } }[] } =
     await getSpreadsheet(id, token, 'sheets(properties(title))')
   const tabs = matchTabs(list.sheets.map(tab => tab.properties.title), current, edits)
+  return detectColumns(id, token, tabs)
+}
+
+async function detectColumns(id: string, token: string, tabs: ReturnType<typeof matchTabs>) {
   // Read only row 1 of matching tabs, once per tab even for shared layouts.
   const titles = [...new Set(Object.values(tabs))]
   if (!titles.length) return {}
@@ -193,6 +197,20 @@ export async function detectSources(id: string, token: string, current: Sources,
     headers.set(tab.properties.title, row)
   }
   return matchColumns(tabs, headers)
+}
+
+// Older saved project mappings lack Kunde. Resolve only that column on open,
+// keeping the same mapping for all reads while issuing an invoice.
+export async function openWorkbook(id: string, token: string, input: Sources) {
+  const sources = validateSources(input)
+  const { projectSheet } = sources
+  if (projectSheet && !sources.projectCustomerColumn) {
+    const { projectCustomerColumn } = await detectColumns(id, token, { projectSheet })
+    if (projectCustomerColumn && !sourceGroups.some(({ sheet, fields }) =>
+      sources[sheet] === projectSheet && fields.some(([key]) => sources[key] === projectCustomerColumn)))
+      sources.projectCustomerColumn = projectCustomerColumn
+  }
+  return readWorkbook(id, token, sources)
 }
 
 export async function readWorkbook(id: string, token: string, input = defaultSources): Promise<Workbook> {

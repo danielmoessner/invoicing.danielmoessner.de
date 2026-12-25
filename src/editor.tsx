@@ -178,7 +178,7 @@ function SuggestionInput({ field, item, index, projects, update }: LineProps & {
           onMouseDown={e => e.preventDefault()} onClick={() => choose(option)}>
           {typeof option === 'string' ? option : <>
             <span class="project-name">{option.name}
-              {(option.customer || option.number) && <small>{[option.customer, option.number].filter(Boolean).join(' · ')}</small>}
+              {(option.number || option.customer) && <small>{[option.number, option.customer].filter(Boolean).join(' - ')}</small>}
               {option.completion?.rowIndex === null && <small>Projekt nicht eindeutig</small>}
             </span>
             <span class="project-total">{option.total === null ? 'Preis offen' : euros(option.total)}</span>
