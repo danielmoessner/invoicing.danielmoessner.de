@@ -6,6 +6,6 @@
 !vite.config.ts
 !public/invoicing.svg
 !public/*-LICENSE.txt
-!docker/
+!server/
 !src/
 !tests/

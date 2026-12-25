@@ -1,6 +1,6 @@
 # Invoicing
 
-A German invoice editor for one private Google spreadsheet. The browser builds the A4 PDF, with an optional logo from the settings sheet. One nginx container serves static files. No database, persistent volume, service account, backend login or background sync is needed.
+A German invoice editor for one private Google spreadsheet. The browser talks directly to Sheets and builds the A4 PDF. One Node.js container serves the app, fetches the fixed logo and exchanges Google authorization codes. It needs no database, persistent volume, service account or background sync.
 
 ## Deploy to invoicing.danielmoessner.de
 
@@ -24,7 +24,7 @@ cd /home/invoicing.danielmoessner.de
 ./deploy.sh
 ```
 
-The installer asks for the Google OAuth web client ID, restricted browser key and numeric project number. It creates a private, Git-ignored `.env` from these three settings. You can also prepare this file from [.env.example](.env.example). Keep it in the server directory named by `DEPLOY_REMOTE_DIR`. Never enter a client secret or service account key. The deployment exposes only these three browser settings in `/config.json`. Restrict the key to Google Picker API and the websites below.
+The installer saves the four Google settings in a private, Git-ignored `.env` in the server directory named by `DEPLOY_REMOTE_DIR`. You can also prepare this file from [.env.example](.env.example). Existing installations must add `GOOGLE_CLIENT_SECRET` and register the [return address](#same-tab-sign-in) before updating. Keep the secret on the host. GitHub Actions uses only dummy settings for tests.
 
 Register `https://invoicing.danielmoessner.de` as a JavaScript origin for the Google web client. Allow `https://invoicing.danielmoessner.de/*` and `https://docs.google.com/*` for the Google Picker browser key. Keep your development origin if you need it.
 
@@ -56,7 +56,26 @@ For a manual update, use `git pull --ff-only && ./deploy.sh`. For another proxy,
 
 ## Run locally
 
-Set the Google browser settings from [.env.example](.env.example) in a private local `.env` file before starting.
+Use the same four settings in `.env` as on the server. Copy [.env.example](.env.example) if needed. Run `npm ci` once and use `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`. Open [127.0.0.1:5173](http://127.0.0.1:5173/) in your normal browser profile.
+
+### Same-tab sign-in
+
+1. In [Google Auth Platform → Clients](https://console.cloud.google.com/auth/clients), open the existing web client. Under **Authorized redirect URIs** add the exact return address for each installation, including the final slash. Keep the existing JavaScript origins.
+
+   | Installation | Redirect URI |
+   | --- | --- |
+   | Local development | `http://127.0.0.1:5173/` |
+   | Docker locally | `http://localhost:18084/` |
+   | Production | `https://invoicing.danielmoessner.de/` |
+
+2. Enter the client ID, Picker key, project number and matching client secret in `.env`. The app generates the public `/config.json` response and keeps the secret on the server. Never put secrets in `public/`, a `VITE_` variable, Git, or chat. Save the file and reload the app. For Docker, recreate the container. A reverse proxy must preserve the public Host header.
+3. Choose **Mit Google anmelden**. Google opens in the current tab and returns to the saved sheet or the connection form. Google Picker may still request a separate first-time file grant.
+
+The [authorization code flow](https://developers.google.com/identity/protocols/oauth2/web-server) uses a one-time state and PKCE verifier tied to the tab. The server exchanges the code for short-lived access with only the `drive.file` scope. It never requests offline access or saves tokens. A redirect mismatch means the URL in Google must match the browser's exact scheme, hostname, port and trailing slash.
+
+### Run with Docker
+
+Set the Google settings from [.env.example](.env.example) in a private local `.env` file before starting.
 
 ```sh
 docker build -t invoicing:local .
@@ -69,7 +88,7 @@ Open [localhost:18084](http://localhost:18084). Without Google configuration the
 
 1. **Prepare the workbook.** Create a private [Google Sheet](https://sheets.google.com) with the layout below or use an existing native spreadsheet. Check the last issued number, sender, payment details and customer rows before invoicing. Keep the file private and give your Google account edit access.
 2. **Create a dedicated [Google Cloud project](https://console.cloud.google.com/projectcreate).** Enable [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com). Copy the numeric project number from the project dashboard.
-3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, such as `http://localhost:18084` or `https://invoices.example.com`. Copy the client ID. This popup flow needs no redirect handler.
+3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, such as `http://127.0.0.1:5173` or `https://invoices.example.com`. Copy the client ID. Follow [same-tab sign-in](#same-tab-sign-in) to configure the return address.
 4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
 5. Run `./deploy.sh app` for local Docker use or follow the deployment steps above for HTTPS.
 
@@ -106,7 +125,7 @@ While connected, use **Datenquellen → Spalten erkennen** after moving columns.
 
 Invoicing remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. Reloading the same tab reopens that spreadsheet and fetches fresh data while the Google session is valid. **Verbindung trennen** returns to sign-in and keeps the mapping. To switch workbooks, choose **Trennen und gespeicherte Tabelle vergessen**. This clears the local mapping and leaves the Google file intact. A new hostname, including a move from localhost to HTTPS, needs a one-time setup.
 
-To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet`, `projectSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
+Change sheet names and column letters under **Datenquellen**. The app remembers them in your browser. You do not need to edit any configuration files to change the mapping.
 
 ## Workbook format
 
@@ -144,10 +163,11 @@ The app serves the specific Tortuga SVG through a fixed route because its host d
 - Deleting a test row also removes its new reservation. If a number was cleared or an older spreadsheet-wide reservation remains, the app checks the reservation and rereads the ledger. It replaces that specific reservation only if the number is still the next one and the invoice data still matches. Removing the highest issued number can therefore make it available again.
 - A random receipt lets the app check a lost network reply. Choose a dedicated **Vorgangs-ID** column to record it there, for example B. Leave it blank to attach a note to the number cell instead. Leave the tab open and retry with the same button. If the tab has closed, check the ledger and your downloads before issuing again. The workbook contains no PDF archive.
 - [Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker) grants [per-file access](https://developers.google.com/workspace/sheets/api/scopes). This covers the full selected spreadsheet, including its tabs. Google can retain grants to files you selected previously. This app talks only to the selected file. Use a dedicated workbook and project. Disconnecting clears the local session. Remove the app in [Google Account connections](https://myaccount.google.com/connections) to revoke Google’s grant.
-- The tab keeps the [short-lived access token](https://developers.google.com/identity/oauth2/web/guides/use-token-model), expiration, OAuth client ID and file ID in [sessionStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). Scripts on the same origin can access it. Use a dedicated hostname and choose **Verbindung trennen** when finished on a shared device. Customer data, drafts and PDFs stay in memory and disappear on reload. The web server receives no invoice contents. Keep the private workbook outside the served files.
+- The tab keeps the short-lived access token, expiration, OAuth client ID and file ID in [sessionStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). Scripts on the same origin can access it. Use a dedicated hostname and choose **Verbindung trennen** when finished on a shared device. Keep the private workbook outside the served files.
+- Drafts normally live in memory. If access expires mid-invoice, the redirect temporarily keeps the draft, its selected customer and any PDF awaiting confirmation in that tab's session storage. A successful return clears this copy. An interrupted return can be retried for ten minutes. Signing in never automatically issues an invoice. The server receives no invoice contents.
 
 ## Development
 
-Use Node.js 24 or newer. Run `npm ci`, `npm test`, `npm run build` and `npm run dev`. For Google login in development, copy [config.example.json](config.example.json) to `public/config.json` and enter `clientId`, `apiKey` and `projectNumber` as strings. Register the exact development origin as well. The Docker build excludes that file and uses the environment variables at startup. A local Vite build copies everything in `public/` to `dist/`. Keep both your local config and `dist/` out of Git.
+Use Node.js 24 or newer. Run `npm ci`, `npm test`, `npm run build` and `npm run dev`. Local development and the container share [the same server routes](server/routes.ts) and `.env` settings. Keep `.env` and `dist/` out of Git.
 
 `src/invoice.ts` handles calculations. `src/layout.ts` is the shared page plan for the SVG preview and PDF. `src/google.ts` handles sign-in and file selection. `src/sources.ts` defines the mapping fields, validates letters and groups adjacent columns. `src/sheets.ts` reads the selected ranges and reserves numbers.

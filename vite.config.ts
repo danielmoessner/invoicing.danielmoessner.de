@@ -1,27 +1,19 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
+import { routes } from './server/routes.ts'
 
-export default defineConfig({
-  server: {
-    proxy: {
-      '^/invoice-logo[.]svg$': {
-        target: 'https://tortuga-webdesign.de',
-        changeOrigin: true,
-        rewrite: () => '/logos/tortuga.svg',
-        configure(proxy) {
-          proxy.on('proxyReq', request => {
-            for (const header of request.getHeaderNames()) {
-              if (header !== 'host') request.removeHeader(header)
-            }
-          })
-          proxy.on('proxyRes', response => {
-            delete response.headers['set-cookie']
-            response.headers['content-security-policy'] = "sandbox; default-src 'none'"
-          })
-        },
+export default defineConfig(({ mode }) => {
+  const handler = routes(loadEnv(mode, process.cwd(), 'GOOGLE_'))
+  return {
+    plugins: [{
+      name: 'invoicing-server',
+      configureServer(server) { server.middlewares.use(handler) },
+      configurePreviewServer(server) { server.middlewares.use(handler) },
+    }],
+    server: {
+      headers: { 'Referrer-Policy': 'strict-origin' },
+      fs: {
+        deny: ['.env', '.env.*', '**/*.{crt,pem,xlsx,pdf}', '**/.git/**', '**/tmp/**', '**/outputs/**'],
       },
     },
-    fs: {
-      deny: ['.env', '.env.*', '**/*.{crt,pem,xlsx,pdf}', '**/.git/**', '**/tmp/**', '**/outputs/**'],
-    },
-  },
+  }
 })

@@ -11,7 +11,7 @@
     "skipLibCheck": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "types": ["node", "vite/client", "google.accounts", "google.picker", "gapi"]
+    "types": ["node", "vite/client", "google.picker", "gapi"]
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "server", "tests", "vite.config.ts"]
 }

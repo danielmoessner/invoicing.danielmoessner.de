@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultSources } from '../src/sources.ts'
 import {
-  authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, restoreConnection,
+  prepareGoogle, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, restoreConnection,
   saveSession, saveSources, spreadsheetId, withSheet,
 } from '../src/google.ts'
 
@@ -59,23 +59,18 @@ test('accept a spreadsheet ID or a native Google Sheets link', () => {
     assert.throws(() => spreadsheetId(invalid))
 })
 
-function googleLogin(t: import('node:test').TestContext, picker?: object) {
-  const oauth2 = {
-    initTokenClient(options: google.accounts.oauth2.TokenClientConfig) {
-      assert.equal(options.scope, 'https://www.googleapis.com/auth/drive.file')
-      assert.equal(options.include_granted_scopes, false)
-      return { requestAccessToken() {
-        options.callback({ access_token: 'test', expires_in: '3600' } as google.accounts.oauth2.TokenResponse)
-      } }
-    },
-    hasGrantedAllScopes: () => true,
-  }
-  Object.assign(globalThis, { google: { accounts: { oauth2 }, picker }, window: new EventTarget() })
-  t.after(() => {
-    Reflect.deleteProperty(globalThis, 'google')
-    Reflect.deleteProperty(globalThis, 'window')
-  })
-}
+const auth = { token: 'test', expires: Date.now() + 3600000 }
+
+test('a missing client secret shows setup and never opens a popup', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json(config))
+  await assert.rejects(prepareGoogle(), /GOOGLE_CLIENT_SECRET/)
+})
+
+test('a configured server enables same-tab sign-in without the popup script', async t => {
+  const ready = { ...config, redirectUri: 'http://127.0.0.1:5173/' }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(ready))
+  assert.deepEqual(await prepareGoogle(), ready)
+})
 
 function sheetResponse() {
   const tabs = {
@@ -155,45 +150,33 @@ test('reject revoked access once and keep the saved column mapping for sign-in',
 })
 
 test('an authorized sheet opens by link without loading the embedded picker or writing', async t => {
-  googleLogin(t)
   const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(new URL(url).pathname, '/v4/spreadsheets/book_01-xy')
     assert.equal(init.method ?? 'GET', 'GET')
     assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test')
     return sheetResponse()
   })
-  const connection = await connectSheet(config, link)
+  const connection = await connectSheet(config, link, defaultSources, auth)
   assert.equal(connection?.book.next, 389)
   assert.equal(connection?.session.id, 'book_01-xy')
   assert.equal(mock.mock.callCount(), 1)
 })
 
 test('one sign-in covers discovery and opening the saved workbook', async t => {
-  googleLogin(t)
-  const prompt = t.mock.method(google.accounts.oauth2, 'initTokenClient')
-  const auth = await authorize(config)
-  assert.equal(prompt.mock.callCount(), 1)
   const session = await withSheet(config, link, async selected => selected, auth)
   assert.equal(session?.token, auth.token)
   t.mock.method(globalThis, 'fetch', async () => sheetResponse())
   const connection = await connectSheet(config, link, defaultSources, auth)
   assert.equal(connection?.book.next, 389)
-  assert.equal(prompt.mock.callCount(), 1)
 })
 
-test('expired setup access is renewed before the sheet is read', async t => {
-  googleLogin(t)
-  const prompt = t.mock.method(google.accounts.oauth2, 'initTokenClient')
-  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test')
-    return sheetResponse()
-  })
-  await connectSheet(config, link, defaultSources, { token: 'expired', expires: 0 })
-  assert.equal(prompt.mock.callCount(), 1)
+test('expired setup access requires re-authentication without opening a popup or reading the sheet', async t => {
+  const mock = t.mock.method(globalThis, 'fetch')
+  await assert.rejects(connectSheet(config, link, defaultSources, { token: 'expired', expires: 0 }), /abgelaufen/)
+  assert.equal(mock.mock.callCount(), 0)
 })
 
 test('deployment defaults identify the spreadsheet and ranges, and can be overridden', async t => {
-  googleLogin(t)
   const defaults = { ...config, spreadsheetId: '1actual_long-id123456789', invoiceSheet: 'Belege', invoiceColumn: 'f' }
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     const request = new URL(url)
@@ -205,22 +188,21 @@ test('deployment defaults identify the spreadsheet and ranges, and can be overri
     response.sheets[1].data[0].startColumn = 5
     return Response.json(response)
   })
-  const first = await connectSheet(defaults)
+  const first = await connectSheet(defaults, undefined, undefined, auth)
   assert.equal(first?.book.target.column, 5)
   assert.equal(first?.book.next, 389)
   const second = await connectSheet(defaults, link, {
     ...defaultSources,
-  })
+  }, auth)
   assert.equal(second?.session.id, 'book_01-xy')
   assert.equal(second?.book.target.column, 0)
 })
 
 test('a disabled Sheets API is reported instead of requesting the same grant again', async t => {
-  googleLogin(t)
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     error: { details: [{ reason: 'SERVICE_DISABLED' }] },
   }, { status: 403 }))
-  await assert.rejects(connectSheet(config, link), /deaktiviert/)
+  await assert.rejects(connectSheet(config, link, defaultSources, auth), /deaktiviert/)
 })
 
 test('recover a missing picker callback after the popup grants access to the requested file', async t => {
@@ -242,11 +224,16 @@ test('recover a missing picker callback after the popup grants access to the req
     setVisible() { window.dispatchEvent(new Event('focus')) }
     dispose() { disposed = true }
   }
-  googleLogin(t, { PickerBuilder: Picker, DocsView: Picker, ViewId: {}, DocsViewMode: {} })
+  const picker = { PickerBuilder: Picker, DocsView: Picker, ViewId: {}, DocsViewMode: {} }
+  Object.assign(globalThis, { google: { picker }, window: new EventTarget() })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'google')
+    Reflect.deleteProperty(globalThis, 'window')
+  })
   let calls = 0
   t.mock.method(globalThis, 'fetch', async () => ++calls === 1
     ? Response.json({}, { status: 404 }) : sheetResponse())
-  const connection = await connectSheet(config, link)
+  const connection = await connectSheet(config, link, defaultSources, auth)
   assert.equal(requested, 'book_01-xy')
   assert.equal(connection?.book.title, 'Faktura')
   assert.equal(calls, 2)

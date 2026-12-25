@@ -18,7 +18,6 @@
   },
   "devDependencies": {
     "@types/gapi": "^0.0.47",
-    "@types/google.accounts": "^0.0.18",
     "@types/google.picker": "^0.0.52",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",

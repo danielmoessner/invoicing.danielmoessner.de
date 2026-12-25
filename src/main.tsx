@@ -4,10 +4,11 @@ import { AlertCircle, Check, Download, Eye, FilePlus2, LoaderCircle, LogOut, Pen
 import { Editor } from './editor.tsx'
 import { Preview } from './preview.tsx'
 import { loadLogo } from './logo.ts'
+import { clearRedirect, finishRedirect, startRedirect, takeRedirect } from './oauth.ts'
 import { browserMeasure, layout } from './layout.ts'
 import { filename, invoiceNumber, newDraft, validate, type Draft, type Invoice } from './invoice.ts'
 import {
-  authorize, configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
+  configuredSources, connectSheet, forgetSession, forgetSources, loadSources, prepareGoogle,
   restoreConnection, savedSession, saveSession, saveSources, spreadsheetId, withSheet, type Access, type Connection, type Session,
 } from './google.ts'
 import { ApiError, detectSources, readWorkbook, reserve, type Reservation, type Workbook } from './sheets.ts'
@@ -81,11 +82,12 @@ function App() {
   const [config, setConfig] = useState<Awaited<ReturnType<typeof prepareGoogle>>>()
   const [access, setAccess] = useState<Access>()
   const [connection, setConnection] = useState<LoadedConnection>()
-  const [restoring, setRestoring] = useState(() => !!savedSession())
+  const redirect = useRef<URLSearchParams | undefined>(undefined)
+  const [restoring, setRestoring] = useState(() => !!location.search || !!savedSession())
   const [draft, setDraft] = useState<Draft>(newDraft)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<'setup' | 'connect' | 'disconnect' | null>(null)
+  const [dialog, setDialog] = useState<'connect' | 'disconnect' | null>(null)
   const [link, setLink] = useState('')
   const [sources, setSources] = useState(defaultSources)
   const [stored, setStored] = useState<Sources>()
@@ -106,19 +108,44 @@ function App() {
   const plan = useMemo(() => invoice && layout(invoice, measure), [draft, book, fontsReady])
 
   useEffect(() => {
+    redirect.current = takeRedirect()
     Promise.all([document.fonts.load('400 10px OpenSans'), document.fonts.load('700 10px OpenSans')])
       .then(() => setFontsReady(true)).catch(() => setError('Schrift konnte nicht geladen werden. Bitte neu laden.'))
-    prepareGoogle().then(async config => {
-      setConfig(config)
-      if (!config || !restoring) return
-      try {
+    prepareGoogle().then(setConfig).catch(e => setLoginError(e.message))
+  }, [])
+  useEffect(() => {
+    if (!config || !restoring) return
+    const params = redirect.current
+    redirect.current = undefined
+    run(async () => {
+      if (!params) {
         const selected = await restoreConnection(config)
         if (selected) await openSheet(selected)
-      } catch (e) {
-        setError(handleError(e))
+        return
       }
-    }).catch(e => setLoginError(e.message)).finally(() => setRestoring(false))
-  }, [])
+      const { access, resume } = await finishRedirect(config, params)
+      if (!resume) return signedIn(access)
+
+      // Reopen only the workbook that owned this draft. Never replay a
+      // download or a Sheets write as a side effect of returning from Google.
+      const session = { ...access, id: resume.id }
+      const book = await readWorkbook(session.id, session.token, resume.sources)
+      await openSheet({ session, book })
+      remember(session, book.sources)
+      const customer = book.customers.find(c => JSON.stringify(c) === JSON.stringify(resume.draft.customer))
+      setDraft({ ...resume.draft, customer })
+      if (resume.pending) {
+        const file = { ...resume.pending, pdf: new Blob([new Uint8Array(resume.pending.pdf)], { type: 'application/pdf' }) }
+        if (book.receipts.get(file.reservation.number)?.has(file.reservation.request)) setIssued(file)
+        else if (!customer || book.next !== file.reservation.number ||
+            JSON.stringify(book.target) !== JSON.stringify(file.reservation.target) ||
+            JSON.stringify(book.sender) !== JSON.stringify(resume.pending.sender))
+          setError('Daten in Google Sheets haben sich geändert. Bitte Rechnung und Nummer vor dem Download prüfen.')
+        else setPending(file)
+      }
+      clearRedirect()
+    }).finally(() => setRestoring(false))
+  }, [config])
   useEffect(() => {
     if (error) errorBox.current?.scrollIntoView({ block: 'nearest' })
   }, [error])
@@ -162,7 +189,10 @@ function App() {
 
   async function signIn() {
     if (!config) return
-    const auth = await authorize(config)
+    return startRedirect(config)
+  }
+
+  async function signedIn(auth: Access) {
     setAccess(auth)
     const previous = prefill()
     if (previous) return connect(previous.link, previous.sources, auth)
@@ -179,6 +209,7 @@ function App() {
 
   function disconnect(forget: boolean) {
     forgetSession()
+    clearRedirect()
     closeSources()
     setConnection(undefined)
     setStored(undefined)
@@ -238,6 +269,7 @@ function App() {
         session, found: await detectSources(session.id, session.token, sources, edits.current),
       })
       const session = connection ? await sessionFor(connection) : scan?.session
+      if (connection && !session) return
       // The native dialog would otherwise sit above Google's file picker.
       const active = session && session.expires > Date.now()
       if (!active) setDialog(null)
@@ -266,6 +298,7 @@ function App() {
       const mapping = validateSources(input)
       if (connection) {
         const session = await sessionFor(connection)
+        if (!session) return
         await refresh(await readWorkbook(session.id, session.token, mapping), session)
         remember(session, mapping)
         closeSources()
@@ -288,10 +321,10 @@ function App() {
   async function sessionFor(current: LoadedConnection) {
     if (current.session.expires > Date.now()) return current.session
     forgetSession()
-    const session = { id: current.session.id, ...await authorize(config!) }
-    saveSession(config!, session)
-    setConnection({ ...current, session })
-    return session
+    await startRedirect(config!, {
+      id: current.session.id, sources: current.book.sources, draft,
+      pending: pending && { ...pending, sender: current.book.sender, pdf: Array.from(new Uint8Array(await pending.pdf.arrayBuffer())) },
+    })
   }
 
   async function refresh(book: Workbook, session: Session) {
@@ -318,6 +351,7 @@ function App() {
     const issue = validate(invoice) || plan.error
     if (issue) throw new Error(issue)
     const session = await sessionFor(connection)
+    if (!session) return
     const name = filename(invoice)
 
     // Check an uncertain write before attempting any new reservation.
@@ -373,6 +407,7 @@ function App() {
         }}><SlidersHorizontal size={17}/><span>Datenquellen</span></button>
         <button title="Tabelle neu laden" disabled={busy || !!pending} onClick={() => run(async () => {
           const session = await sessionFor(connection)
+          if (!session) return
           await refresh(await readWorkbook(session.id, session.token, connection.book.sources), session)
         })}><RefreshCw size={17} /></button>
         <button title="Verbindung trennen" disabled={busy || !!pending} onClick={() => setDialog('disconnect')}><LogOut size={17}/></button>
@@ -409,13 +444,15 @@ function App() {
       <section aria-labelledby="signin-title">
         {brand}
         <h1 id="signin-title">Bei Invoicing anmelden</h1>
-        <p>Verwende das Google-Konto, mit dem du deine Rechnungstabelle bearbeiten kannst.</p>
+        {config === null || loginError ? <p>Hinterlege im <a href="https://console.cloud.google.com/auth/clients">Google-Webclient</a> die
+          Weiterleitungs-URI <strong>{location.origin}/</strong> und ergänze die Google-Zugangsdaten in <code>.env</code>.</p>
+          : <p>Verwende das Google-Konto, mit dem du deine Rechnungstabelle bearbeiten kannst.</p>}
         {(loginError || error) && <div class="error" role="alert"><AlertCircle size={18}/>{loginError || error}</div>}
-        {loginError ? <button class="primary" onClick={() => location.reload()}>Erneut versuchen</button>
-          : config === null ? <button class="primary" onClick={() => setDialog('setup')}>Google-Anmeldung einrichten</button>
+        {loginError || config === null ? <button class="primary" onClick={() => location.reload()}>Erneut versuchen</button>
           : <button class="primary" disabled={restoring || busy || !config} onClick={() => run(signIn)} aria-live="polite">
             {restoring || busy ? <LoaderCircle class="spin"/> : <GoogleMark/>}
-            {restoring ? 'Tabelle wird geladen …' : busy ? 'Verbindung wird hergestellt …' : 'Mit Google anmelden'}
+            {restoring ? 'Tabelle wird geladen …' : busy ? 'Verbindung wird hergestellt …'
+              : 'Mit Google anmelden'}
           </button>}
         <small>Invoicing liest und bearbeitet nur die Google-Tabelle, die du auswählst.</small>
       </section>
@@ -465,17 +502,6 @@ function App() {
           </button>
         </div>
       </form>
-    </Dialog>}
-    {dialog === 'setup' && <Dialog close={() => setDialog(null)}>
-      <h2 id="modal-heading">Google Sheets verbinden</h2>
-      <p>Für die Anmeldung fehlen die Google-Zugangsdaten dieser Installation.</p>
-      <ol>
-        <li>In der <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console</a> die Sheets API und die Picker API aktivieren.</li>
-        <li>Einen OAuth-Webclient für <strong>{location.origin}</strong> und einen eingeschränkten API-Schlüssel für den Picker erstellen.</li>
-        <li>Client-ID, API-Schlüssel und Projektnummer in <code>public/config.json</code> oder beim Docker-Start eintragen und die Seite neu laden.</li>
-      </ol>
-      <p>Danach wählst du die Tabelle und die Blätter für Kunden, Rechnungsnummern und Absenderdaten aus.</p>
-      <button class="primary" onClick={() => setDialog(null)}>Zurück zur Anmeldung</button>
     </Dialog>}
     {dialog === 'disconnect' && <Dialog close={() => setDialog(null)}>
       <h2 id="modal-heading">Verbindung trennen?</h2>

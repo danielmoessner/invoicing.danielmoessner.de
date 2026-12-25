@@ -1,11 +1,11 @@
 import { ApiError, readWorkbook, type Workbook } from './sheets.ts'
 import { defaultSources, optionalColumn, sourceGroups, validateSources, type Sources } from './sources.ts'
+import type { Access } from './oauth.ts'
 
-const scope = 'https://www.googleapis.com/auth/drive.file'
 const mime = 'application/vnd.google-apps.spreadsheet'
 
-type Config = { clientId: string, apiKey: string, projectNumber: string, spreadsheetId?: string } & Partial<Sources>
-export type Access = { token: string, expires: number }
+type Config = { clientId: string, apiKey: string, projectNumber: string, spreadsheetId?: string, redirectUri?: string } & Partial<Sources>
+export type { Access }
 export type Session = Access & { id: string }
 export type Connection = { session: Session, book: Workbook }
 
@@ -120,35 +120,16 @@ export async function prepareGoogle(): Promise<Config | null> {
   if (!response.ok) throw new Error('config.json fehlt.')
   const config: Config = await response.json()
   if (!config.clientId || !config.apiKey || !config.projectNumber) return null
-  await loadScript('https://accounts.google.com/gsi/client')
-  if (typeof google === 'undefined' || !google.accounts?.oauth2?.initTokenClient)
-    throw new Error('Die Google-Anmeldung wurde vom Browser blockiert.')
+  if (!config.redirectUri) throw new Error('Für die Anmeldung fehlt noch GOOGLE_CLIENT_SECRET in der Datei .env.')
   return config
 }
 
 async function loadPicker() {
-  if (google.picker?.PickerBuilder) return
+  if (typeof google !== 'undefined' && google.picker?.PickerBuilder) return
   if (typeof gapi === 'undefined') await loadScript('https://apis.google.com/js/api.js')
   await new Promise<void>((resolve, reject) => {
     const fail = () => reject(new Error('Google Picker konnte nicht geladen werden. Bitte den Tabellenlink verwenden.'))
     gapi.load('picker', { callback: resolve, onerror: fail, timeout: 15000, ontimeout: fail })
-  })
-}
-
-export function authorize(config: Config) {
-  return new Promise<Access>((resolve, reject) => {
-    google.accounts.oauth2.initTokenClient({
-      client_id: config.clientId,
-      scope, include_granted_scopes: false, prompt: '',
-      callback(response) {
-        if (response.error || !google.accounts.oauth2.hasGrantedAllScopes(response, scope))
-          return reject(new Error('Der Zugriff auf die ausgewählte Tabelle ist erforderlich.'))
-        resolve({ token: response.access_token, expires: Date.now() + Number(response.expires_in) * 1000 - 60000 })
-      },
-      error_callback: error => reject(new Error(error.type === 'popup_failed_to_open'
-        ? 'Bitte Pop-ups für Invoicing zulassen und die Anmeldung erneut starten.'
-        : 'Die Google-Anmeldung wurde abgebrochen.')),
-    }).requestAccessToken()
   })
 }
 
@@ -163,7 +144,8 @@ export async function connectSheet(config: Config, link = config.spreadsheetId ?
 // manual connections. Discovery must work before the mapping is valid.
 export async function withSheet<T extends object>(config: Config, link: string, read: (session: Session) => Promise<T>, access?: Access): Promise<T | null> {
   const target = spreadsheetId(link)
-  const auth = access && access.expires > Date.now() ? access : await authorize(config)
+  if (!access || access.expires <= Date.now()) throw new ApiError(401)
+  const auth = access
   const open = (id: string) => read({ ...auth, id })
   // A URL identifies a file but never grants access. A previous Picker
   // selection may have granted drive.file even if its callback was lost.
