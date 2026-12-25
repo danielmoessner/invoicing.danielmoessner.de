@@ -26,7 +26,7 @@ function currentRequest(clientId: string): Request | undefined {
 
 // Only the matching browser tab can complete this one-time code exchange.
 export async function startRedirect({ clientId, redirectUri }: Client, resume?: Resume) {
-  if (redirectUri !== location.origin + '/') throw new Error('Ungültige Rücksprungadresse für die Google-Anmeldung.')
+  if (redirectUri !== location.origin) throw new Error('Ungültige Rücksprungadresse für die Google-Anmeldung.')
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
@@ -56,7 +56,7 @@ export function takeRedirect() {
 
 export async function finishRedirect({ clientId, redirectUri }: Client, params: URLSearchParams) {
   const request = currentRequest(clientId)
-  if (!request || redirectUri !== location.origin + '/' || !request.state ||
+  if (!request || redirectUri !== location.origin || !request.state ||
       params.get('state') !== request.state || params.getAll('state').length !== 1)
     throw new Error('Die Google-Anmeldung ist ungültig oder abgelaufen. Bitte erneut anmelden.')
   // Consume the state even on cancellation or a lost response. Preserve only

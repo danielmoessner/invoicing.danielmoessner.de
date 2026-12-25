@@ -2,11 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 const scope = 'https://www.googleapis.com/auth/drive.file'
 
-// The reverse proxy forwards the public host. Only local development uses HTTP.
-function site(host = '') {
-  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return
-  const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)
-  return URL.parse((local ? 'http://' : 'https://') + host)?.origin
+// Match the two Google web client registrations exactly, including the port.
+function site(host?: string) {
+  if (host === 'localhost:5173') return 'http://localhost:5173'
+  if (host === 'invoicing.danielmoessner.de') return 'https://invoicing.danielmoessner.de'
 }
 
 // Vite and the production server share this handler. Only the server knows
@@ -41,16 +40,16 @@ export function routes(env: Record<string, string | undefined>) {
         return
       }
 
-      const origin = site(req.headers.host)
-      const redirectUri = secret && origin ? origin + '/' : undefined
+      const redirectUri = site(req.headers.host)
+      if (!redirectUri) return finish(403)
       if (path === '/config.json') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return finish(405)
-        return finish(200, { ...config, redirectUri })
+        return finish(200, { ...config, redirectUri: secret ? redirectUri : undefined })
       }
 
       if (req.method !== 'POST') return finish(405)
-      if (!secret || !config.clientId || !redirectUri) return finish(503)
-      if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return finish(403)
+      if (!secret || !config.clientId) return finish(503)
+      if (req.headers.origin !== redirectUri || req.headers['content-type'] !== 'application/json') return finish(403)
       let raw = ''
       for await (const chunk of req) {
         raw += chunk

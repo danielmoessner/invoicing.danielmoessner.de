@@ -13,7 +13,7 @@ services:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:?Set GOOGLE_API_KEY in .env}
       GOOGLE_PROJECT_NUMBER: ${GOOGLE_PROJECT_NUMBER:?Set GOOGLE_PROJECT_NUMBER in .env}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ | grep -q '<title>Invoicing' && wget -qO- http://127.0.0.1:8080/config.json | grep -q 'clientId'"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ | grep -q '<title>Invoicing'"]
       interval: 15s
       timeout: 3s
       retries: 3

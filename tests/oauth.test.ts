@@ -8,8 +8,8 @@ import { clearRedirect, finishRedirect, scope, startRedirect, takeRedirect } fro
 import { defaultSources } from '../src/sources.ts'
 import { newDraft } from '../src/invoice.ts'
 
-const origin = 'http://127.0.0.1:5173'
-const config = { clientId: 'demo-client', redirectUri: origin + '/' }
+const origin = 'http://localhost:5173'
+const config = { clientId: 'demo-client', redirectUri: origin }
 
 function browser(t: TestContext) {
   const values = new Map<string, string>()
@@ -120,7 +120,13 @@ test('exchange is same-origin only, keeps the secret server-side, and discards r
   const send = globalThis.fetch
   let credential: string | undefined = secret
   const getConfig = () => ({ clientId: config.clientId, apiKey: 'key' })
-  server.on('request', (req, res) => routes({ GOOGLE_CLIENT_ID: config.clientId, GOOGLE_API_KEY: 'key', GOOGLE_CLIENT_SECRET: credential })(req, res, () => res.writeHead(404).end()))
+  let publicHost = 'localhost:5173'
+  server.on('request', (req, res) => {
+    // Simulate the Host header forwarded by the reverse proxy on a random test port.
+    req.headers.host = publicHost
+    const handler = routes({ GOOGLE_CLIENT_ID: config.clientId, GOOGLE_API_KEY: 'key', GOOGLE_CLIENT_SECRET: credential })
+    handler(req, res, () => res.writeHead(404).end())
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.close() })
@@ -129,11 +135,12 @@ test('exchange is same-origin only, keeps the secret server-side, and discards r
   const host = 'http://127.0.0.1:' + address.port
   const endpoint = host + '/auth/google'
   const verifier = 'x'.repeat(43)
-  const headers = { origin: host, 'content-type': 'application/json' }
+  const headers = { origin, 'content-type': 'application/json' }
   const post = { method: 'POST', headers, body: JSON.stringify({ code: 'a/b', verifier }) }
   const settings = await send(host + '/config.json')
   assert.equal(settings.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await settings.json(), { ...getConfig(), redirectUri: host + '/' })
+  assert.deepEqual(await settings.json(), { ...getConfig(), redirectUri: origin })
+  let expectedRedirect = origin
   let granted = scope
   const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'https://oauth2.googleapis.com/token')
@@ -141,7 +148,7 @@ test('exchange is same-origin only, keeps the secret server-side, and discards r
     assert.equal(init.method, 'POST')
     assert.deepEqual(Object.fromEntries(init.body as URLSearchParams), {
       client_id: config.clientId, client_secret: secret, code: 'a/b', grant_type: 'authorization_code',
-      code_verifier: verifier, redirect_uri: host + '/',
+      code_verifier: verifier, redirect_uri: expectedRedirect,
     })
     return Response.json({ access_token: 'demo-token', expires_in: 3600, scope: granted, refresh_token: 'do-not-store' })
   })
@@ -153,10 +160,20 @@ test('exchange is same-origin only, keeps the secret server-side, and discards r
   const response = await send(endpoint, post)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.deepEqual(await response.json(), { token: 'demo-token', expiresIn: 3600 })
+  for (publicHost of ['127.0.0.1:5173', 'localhost:18084', 'unrelated.example', 'invoicing.danielmoessner.de.example']) {
+    assert.equal((await send(host + '/config.json')).status, 403)
+    assert.equal((await send(endpoint, post)).status, 403)
+  }
+  publicHost = 'invoicing.danielmoessner.de'
+  expectedRedirect = 'https://invoicing.danielmoessner.de'
+  assert.deepEqual(await (await send(host + '/config.json')).json(), { ...getConfig(), redirectUri: expectedRedirect })
+  assert.equal((await send(endpoint, post)).status, 403)
+  headers.origin = expectedRedirect
+  assert.equal((await send(endpoint, post)).status, 200)
   granted = scope + ' email'
   assert.equal((await send(endpoint, post)).status, 403)
   credential = undefined
   assert.deepEqual(await (await send(host + '/config.json')).json(), getConfig())
   assert.equal((await send(endpoint, post)).status, 503)
-  assert.equal(mock.mock.callCount(), 2)
+  assert.equal(mock.mock.callCount(), 3)
 })

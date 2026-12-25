@@ -57,8 +57,8 @@ jobs:
         run: |
           docker pull "$APP_IMAGE"
           docker compose up --detach --wait --wait-timeout 90
-          curl --fail --silent --show-error http://127.0.0.1:18084/config.json |
-            jq -e '.clientId == "ci.apps.googleusercontent.com" and .apiKey == "ci-placeholder" and .projectNumber == "123" and .redirectUri == "http://127.0.0.1:18084/" and (tostring | contains("ci-dummy-secret") | not)'
+          curl --fail --silent --show-error -H 'Host: invoicing.danielmoessner.de' http://127.0.0.1:18084/config.json |
+            jq -e '.clientId == "ci.apps.googleusercontent.com" and .apiKey == "ci-placeholder" and .projectNumber == "123" and .redirectUri == "https://invoicing.danielmoessner.de" and (tostring | contains("ci-dummy-secret") | not)'
 
   deploy:
     name: Deploy with Ansible

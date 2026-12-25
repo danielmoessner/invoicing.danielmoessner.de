@@ -67,7 +67,7 @@ test('a missing client secret shows setup and never opens a popup', async t => {
 })
 
 test('a configured server enables same-tab sign-in without the popup script', async t => {
-  const ready = { ...config, redirectUri: 'http://127.0.0.1:5173/' }
+  const ready = { ...config, redirectUri: 'http://localhost:5173' }
   t.mock.method(globalThis, 'fetch', async () => Response.json(ready))
   assert.deepEqual(await prepareGoogle(), ready)
 })

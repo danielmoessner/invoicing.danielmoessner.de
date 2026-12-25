@@ -10,10 +10,12 @@ export default defineConfig(({ mode }) => {
       configurePreviewServer(server) { server.middlewares.use(handler) },
     }],
     server: {
+      host: 'localhost', port: 5173, strictPort: true,
       headers: { 'Referrer-Policy': 'strict-origin' },
       fs: {
         deny: ['.env', '.env.*', '**/*.{crt,pem,xlsx,pdf}', '**/.git/**', '**/tmp/**', '**/outputs/**'],
       },
     },
+    preview: { host: 'localhost', port: 5173, strictPort: true },
   }
 })

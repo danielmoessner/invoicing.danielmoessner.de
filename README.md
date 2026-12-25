@@ -26,7 +26,7 @@ cd /home/invoicing.danielmoessner.de
 
 The installer saves the four Google settings in a private, Git-ignored `.env` in the server directory named by `DEPLOY_REMOTE_DIR`. You can also prepare this file from [.env.example](.env.example). Existing installations must add `GOOGLE_CLIENT_SECRET` and register the [return address](#same-tab-sign-in) before updating. Keep the secret on the host. GitHub Actions uses only dummy settings for tests.
 
-Register `https://invoicing.danielmoessner.de` as a JavaScript origin for the Google web client. Allow `https://invoicing.danielmoessner.de/*` and `https://docs.google.com/*` for the Google Picker browser key. Keep your development origin if you need it.
+Register [the two sign-in addresses](#same-tab-sign-in) on the Google web client. Allow `https://invoicing.danielmoessner.de/*` and `https://docs.google.com/*` for the Google Picker browser key. For local development, also allow `http://localhost:5173/*` on this key.
 
 The installer builds one local image and starts the app on `127.0.0.1:18084`. The [Nginx site](deploy/host-nginx.conf) keeps certificate renewal challenges accessible and redirects other HTTP requests to HTTPS. The installer upgrades the two previous stock site configurations in place. It leaves custom sites and any unused password file untouched.
 
@@ -56,22 +56,21 @@ For a manual update, use `git pull --ff-only && ./deploy.sh`. For another proxy,
 
 ## Run locally
 
-Use the same four settings in `.env` as on the server. Copy [.env.example](.env.example) if needed. Run `npm ci` once and use `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`. Open [127.0.0.1:5173](http://127.0.0.1:5173/) in your normal browser profile.
+Use the same four settings in `.env` as on the server. Copy [.env.example](.env.example) if needed. Run `npm ci` once and use `npm run dev`. Open [localhost:5173](http://localhost:5173/) in your normal browser profile.
 
 ### Same-tab sign-in
 
-1. In [Google Auth Platform → Clients](https://console.cloud.google.com/auth/clients), open the existing web client. Under **Authorized redirect URIs** add the exact return address for each installation, including the final slash. Keep the existing JavaScript origins.
+1. In [Google Auth Platform → Clients](https://console.cloud.google.com/auth/clients), open the existing web client. Use these exact values under both **Authorized JavaScript origins** and **Authorized redirect URIs**. Save both lists. Omit the trailing slash.
 
    | Installation | Redirect URI |
    | --- | --- |
-   | Local development | `http://127.0.0.1:5173/` |
-   | Docker locally | `http://localhost:18084/` |
-   | Production | `https://invoicing.danielmoessner.de/` |
+   | Local development | `http://localhost:5173` |
+   | Production | `https://invoicing.danielmoessner.de` |
 
 2. Enter the client ID, Picker key, project number and matching client secret in `.env`. The app generates the public `/config.json` response and keeps the secret on the server. Never put secrets in `public/`, a `VITE_` variable, Git, or chat. Save the file and reload the app. For Docker, recreate the container. A reverse proxy must preserve the public Host header.
 3. Choose **Mit Google anmelden**. Google opens in the current tab and returns to the saved sheet or the connection form. Google Picker may still request a separate first-time file grant.
 
-The [authorization code flow](https://developers.google.com/identity/protocols/oauth2/web-server) uses a one-time state and PKCE verifier tied to the tab. The server exchanges the code for short-lived access with only the `drive.file` scope. It never requests offline access or saves tokens. A redirect mismatch means the URL in Google must match the browser's exact scheme, hostname, port and trailing slash.
+The [authorization code flow](https://developers.google.com/identity/protocols/oauth2/web-server) uses a one-time state and PKCE verifier tied to the tab. The server exchanges the code for short-lived access with only the `drive.file` scope. It never requests offline access or saves tokens. If Google reports a redirect mismatch, verify both lists on the web client identified by `GOOGLE_CLIENT_ID`. The app sends the addresses above exactly. The internal Docker port is never an OAuth callback.
 
 ### Run with Docker
 
@@ -79,17 +78,17 @@ Set the Google settings from [.env.example](.env.example) in a private local `.e
 
 ```sh
 docker build -t invoicing:local .
-docker run --rm --env-file .env -p 127.0.0.1:18084:8080 invoicing:local
+docker run --rm --env-file .env -p 127.0.0.1:5173:8080 invoicing:local
 ```
 
-Open [localhost:18084](http://localhost:18084). Without Google configuration the sign-in page shows setup instructions. The editor opens only after connecting a workbook.
+Stop Vite before starting local Docker on the same port. Open [localhost:5173](http://localhost:5173). Without Google configuration the sign-in page shows setup instructions. The editor opens only after connecting a workbook.
 
 ## Connect your Google Sheet
 
 1. **Prepare the workbook.** Create a private [Google Sheet](https://sheets.google.com) with the layout below or use an existing native spreadsheet. Check the last issued number, sender, payment details and customer rows before invoicing. Keep the file private and give your Google account edit access.
 2. **Create a dedicated [Google Cloud project](https://console.cloud.google.com/projectcreate).** Enable [Google Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com) and [Google Picker API](https://console.cloud.google.com/apis/library/picker.googleapis.com). Copy the numeric project number from the project dashboard.
-3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, such as `http://127.0.0.1:5173` or `https://invoices.example.com`. Copy the client ID. Follow [same-tab sign-in](#same-tab-sign-in) to configure the return address.
-4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, for example `http://localhost:18084/*` for Docker or `http://127.0.0.1:5173/*` for local development. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
+3. **Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).** Set the app name and audience. For an external app in testing, add your account as a test user. Under Data Access use only `https://www.googleapis.com/auth/drive.file`. Create an OAuth client of type **Web application**, with the exact JavaScript origin you will open, either `http://localhost:5173` or `https://invoicing.danielmoessner.de`. Copy the client ID. Follow [same-tab sign-in](#same-tab-sign-in) to configure the return address.
+4. **Create a [browser API key](https://console.cloud.google.com/apis/credentials)** in the same project. Under **Application restrictions → Websites**, add `https://docs.google.com/*` and your app origin with a trailing `/*`, `http://localhost:5173/*` for local development and `https://invoicing.danielmoessner.de/*` for production. [Google Picker runs inside a docs.google.com frame](https://developers.google.com/workspace/drive/picker/guides/web-picker), so both entries are required. Under **API restrictions**, limit the key to Google Picker API. The client ID, project number and browser key are public browser configuration. Never include a client secret or service account key.
 5. Run `./deploy.sh app` for local Docker use or follow the deployment steps above for HTTPS.
 
 Choose **Mit Google anmelden** and sign in with an account that can edit the workbook. A saved workbook opens directly when access is available. For first-time setup, paste the spreadsheet URL or ID and click **Spalten erkennen**, or leave the URL blank and choose **In Google Drive auswählen**. Google asks you to select the file the first time. Review the suggested fields, edit any of them and click **Tabelle verbinden**. **Manuell verbinden** skips detection and uses the form as entered.

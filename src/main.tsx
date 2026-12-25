@@ -444,8 +444,8 @@ function App() {
       <section aria-labelledby="signin-title">
         {brand}
         <h1 id="signin-title">Bei Invoicing anmelden</h1>
-        {config === null || loginError ? <p>Hinterlege im <a href="https://console.cloud.google.com/auth/clients">Google-Webclient</a> die
-          Weiterleitungs-URI <strong>{location.origin}/</strong> und ergänze die Google-Zugangsdaten in <code>.env</code>.</p>
+        {config === null ? <p>Hinterlege im <a href="https://console.cloud.google.com/auth/clients">Google-Webclient</a> die
+          Weiterleitungs-URI <strong>{location.origin}</strong> und ergänze die Google-Zugangsdaten in <code>.env</code>.</p>
           : <p>Verwende das Google-Konto, mit dem du deine Rechnungstabelle bearbeiten kannst.</p>}
         {(loginError || error) && <div class="error" role="alert"><AlertCircle size={18}/>{loginError || error}</div>}
         {loginError || config === null ? <button class="primary" onClick={() => location.reload()}>Erneut versuchen</button>

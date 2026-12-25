@@ -117,7 +117,8 @@ function loadScript(url: string) {
 
 export async function prepareGoogle(): Promise<Config | null> {
   const response = await fetch('/config.json', { cache: 'no-store' })
-  if (!response.ok) throw new Error('config.json fehlt.')
+  if (response.status === 403) throw new Error('Bitte Invoicing unter http://localhost:5173 oder https://invoicing.danielmoessner.de öffnen.')
+  if (!response.ok) throw new Error('Google-Einstellungen konnten nicht geladen werden.')
   const config: Config = await response.json()
   if (!config.clientId || !config.apiKey || !config.projectNumber) return null
   if (!config.redirectUri) throw new Error('Für die Anmeldung fehlt noch GOOGLE_CLIENT_SECRET in der Datei .env.')
