@@ -1,6 +1,6 @@
 import { CalendarDays, Check, ChevronDown, Plus, Search, Trash2 } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { blankItem, euros, germanDate, hundredths, totals, type Customer, type Draft, type Item } from './invoice.ts'
+import { blankItem, euros, germanDate, hundredths, projectFields, totals, type Customer, type Draft, type Item, type Project } from './invoice.ts'
 
 function Avatar({ name }: { name: string }) {
   return <span class="avatar">{name.split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase()}</span>
@@ -90,77 +90,111 @@ function DateInput({ label, date, change }: { label: string, date: string, chang
 
 const units = ['Stunde', 'Stunden']
 
-function UnitInput({ value, index, change }: { value: string, index: number, change: (unit: string) => void }) {
-  const input = useRef<HTMLInputElement>(null)
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(-1)
-  const id = `units-${index}`
+type LineProps = {
+  item: Item, index: number, projects: Project[], update: (patch: Partial<Item>) => void
+}
 
-  function show() {
+function SuggestionInput({ field, item, index, projects, update }: LineProps & { field: 'unit' | 'description' }) {
+  const unit = field === 'unit'
+  const value = item[field]
+  const label = unit ? 'Einheit' : 'Leistung'
+  const listLabel = unit ? 'Einheiten' : 'Projekte'
+  const id = `${field}-options-${index}`
+  const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState<string>()
+  const [active, setActive] = useState(-1)
+  const options = unit ? units : projects
+  const matches = !query ? options : options.filter(option => typeof option === 'string'
+    ? option.toLowerCase().startsWith(query)
+    : `${option.name} ${option.number}`.toLowerCase().includes(query))
+  const open = query !== undefined && matches.length > 0
+
+  useEffect(() => {
+    if (open && active >= 0) menu.current?.children[active]?.scrollIntoView({ block: 'nearest' })
+    else if (open && menu.current) menu.current.scrollTop = 0
+  }, [active, query, open])
+
+  function show(text = '') {
     setActive(-1)
-    setOpen(true)
+    setQuery(text.trim().toLowerCase())
   }
-  function choose(unit: string) {
-    change(unit)
-    setOpen(false)
+  function choose(option: string | Project) {
+    update(typeof option === 'string' ? { unit: option } : projectFields(option))
+    setQuery(undefined)
   }
-  return <div class="unit">
-    <input ref={input} class="control" role="combobox" aria-label={`Einheit, Position ${index + 1}`}
-      aria-controls={open ? id : undefined} aria-expanded={open} aria-autocomplete="list"
-      aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
-      aria-describedby={open && !value ? `${id}-help` : undefined}
-      value={value} placeholder="Einheit" maxLength={10} autoComplete="off"
-      onFocus={e => { show(); e.currentTarget.scrollIntoView({ block: 'nearest' }) }}
-      onClick={show} onBlur={() => setOpen(false)}
-      onInput={e => {
-        const text = e.currentTarget.value
-        change(text)
-        setActive(-1)
-        setOpen(units.some(unit => unit.toLowerCase().startsWith(text.toLowerCase())))
-      }}
-      onKeyDown={e => {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault()
-          const down = e.key === 'ArrowDown'
-          setActive(!open || active < 0 ? (down ? 0 : units.length - 1)
-            : (active + (down ? 1 : -1) + units.length) % units.length)
-          setOpen(true)
-        } else if (open && e.key === 'Enter' && active >= 0) {
-          e.preventDefault()
-          choose(units[active])
-        } else if (e.key === 'Escape' || e.key === 'Enter') setOpen(false)
-      }}/>
-    <button class="unit-toggle" type="button" tabIndex={-1} aria-label="Einheiten anzeigen"
-      aria-expanded={open} onMouseDown={e => e.preventDefault()} onClick={() => {
-        if (open) setOpen(false)
+  const props = {
+    ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => { input.current = element },
+    value, placeholder: label, autoComplete: 'off',
+    'aria-label': `${label}, Position ${index + 1}`,
+    'aria-controls': open ? id : undefined,
+    'aria-autocomplete': options.length ? 'list' as const : undefined,
+    'aria-activedescendant': open && active >= 0 ? `${id}-${active}` : undefined,
+    'aria-describedby': unit && open && !value ? `${id}-help` : undefined,
+    onFocus() {
+      show()
+      input.current?.scrollIntoView({ block: 'nearest' })
+    },
+    onClick() { if (!open) show() },
+    onBlur() { setQuery(undefined) },
+    onInput(e: Event) {
+      const text = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value
+      update(unit ? { unit: text } : { description: text })
+      show(text)
+    },
+    onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.shiftKey || !options.length) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!open && !unit && value && !e.altKey) return
+        e.preventDefault()
+        if (!open) show()
+        const count = open ? matches.length : options.length
+        const down = e.key === 'ArrowDown'
+        setActive(!open || active < 0 ? (down ? 0 : count - 1)
+          : (active + (down ? 1 : -1) + count) % count)
+      } else if (open && e.key === 'Enter' && matches[active]) {
+        e.preventDefault()
+        choose(matches[active])
+      } else if (e.key === 'Escape' || e.key === 'Enter') setQuery(undefined)
+    },
+  }
+  return <div class={unit ? 'unit' : 'service'}>
+    {unit ? <input {...props} role="combobox" aria-expanded={open} class="control" maxLength={10}/>
+      : <textarea {...props} aria-haspopup={projects.length ? 'listbox' : undefined} class="control description" rows={1} maxLength={1000}/>}
+    {options.length > 0 && <button class="suggest-toggle" type="button" tabIndex={-1} aria-label={listLabel + ' anzeigen'}
+      aria-expanded={open} aria-controls={open ? id : undefined} onMouseDown={e => e.preventDefault()} onClick={() => {
+        if (open) setQuery(undefined)
         else { input.current?.focus(); show() }
-      }}><ChevronDown size={14}/></button>
+      }}><ChevronDown size={14}/></button>}
     {open && <>
-      {!value && <div class="unit-help" role="tooltip" id={`${id}-help`}>
+      {unit && !value && <div class="unit-help" role="tooltip" id={`${id}-help`}>
         Wähle eine Einheit für diese Position oder gib eine eigene ein.
       </div>}
-      <div class="unit-menu" role="listbox" aria-label="Einheiten" id={id}>
-        {units.map((unit, i) => <button key={unit} type="button" role="option" tabIndex={-1}
-          id={`${id}-${i}`} class={active === i ? 'highlight' : ''} aria-selected={value === unit}
-          onMouseDown={e => e.preventDefault()} onClick={() => choose(unit)}>{unit}</button>)}
+      <div class="suggest-menu" role="listbox" aria-label={listLabel} id={id} ref={menu}>
+        {matches.map((option, i) => <button key={i} type="button" role="option" tabIndex={-1}
+          id={`${id}-${i}`} class={active === i ? 'highlight' : ''} aria-selected={active === i}
+          onMouseDown={e => e.preventDefault()} onClick={() => choose(option)}>
+          {typeof option === 'string' ? option : <>
+            <span class="project-name">{option.name}{option.number && <small>{option.number}</small>}</span>
+            <span class="project-total">{option.total === null ? 'Preis offen' : euros(option.total)}</span>
+          </>}
+        </button>)}
       </div>
     </>}
   </div>
 }
 
-function Line({ item, index, update, remove }: {
-  item: Item, index: number, update: (patch: Partial<Item>) => void, remove?: () => void
-}) {
+function Line({ remove, ...props }: LineProps & { remove?: () => void }) {
+  const { item, index, update } = props
   const label = (name: string) => `${name}, Position ${index + 1}`
   return <div class="line">
-    <textarea class="control description" aria-label={label('Beschreibung')} value={item.description}
-      rows={1} placeholder="Leistung" maxLength={1000} onInput={e => update({ description: e.currentTarget.value })} />
+    <SuggestionInput field="description" {...props}/>
     <span class="mobile-labels" aria-hidden="true">
       <span>Menge</span><span>Einheit</span><span>Preis (€)</span><span>USt.</span>
     </span>
     <input class="control quantity" aria-label={label('Menge')} inputMode="decimal" maxLength={11} value={item.quantity}
       onInput={e => update({ quantity: e.currentTarget.value })} />
-    <UnitInput index={index} value={item.unit} change={unit => update({ unit })}/>
+    <SuggestionInput field="unit" {...props}/>
     <input class="control price" aria-label={label('Einzelpreis')} value={item.price} placeholder="0,00"
       inputMode="decimal" maxLength={11} onInput={e => update({ price: e.currentTarget.value })}
       onBlur={() => {
@@ -175,8 +209,8 @@ function Line({ item, index, update, remove }: {
   </div>
 }
 
-export function Editor({ draft, customers, change }: {
-  draft: Draft, customers: Customer[], change: (values: Partial<Draft>) => void
+export function Editor({ draft, customers, projects, change }: {
+  draft: Draft, customers: Customer[], projects: Project[], change: (values: Partial<Draft>) => void
 }) {
   const { items, customer, date, serviceDate } = draft
   const bill = totals(items)
@@ -192,7 +226,7 @@ export function Editor({ draft, customers, change }: {
       <div class="line labels" aria-hidden="true">
         <span>Beschreibung</span><span>Menge</span><span>Einheit</span><span>Preis (€)</span><span>USt.</span>
       </div>
-      {items.map((item, index) => <Line item={item} index={index}
+      {items.map((item, index) => <Line item={item} index={index} projects={projects}
         update={patch => change({ items: items.map((old, i) => i === index ? { ...old, ...patch } : old) })}
         remove={items.length > 1 ? () => change({ items: items.filter((_, i) => i !== index) }) : undefined}
       />)}

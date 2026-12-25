@@ -63,6 +63,7 @@ test('synonyms ignore punctuation, spacing, case and German sharp s, preserving 
   ]))
   const sources = validateSources(suggestSources(defaultSources, found, {}, true))
   assert.deepEqual(sources, {
+    ...defaultSources,
     customerSheet: 'CONTACTS', customerNumberColumn: '', nameColumn: 'C', streetColumn: 'B',
     zipColumn: 'D', cityColumn: 'E', emailColumn: 'A', invoiceSheet: 'Cash Flow', invoiceColumn: 'B',
     receiptColumn: 'A', settingsSheet: 'Settings', settingsKeyColumn: 'C', settingsValueColumn: 'A',
@@ -96,4 +97,23 @@ test('redetection keeps a saved custom column if its header is unknown', () => {
   const found = matchColumns({ invoiceSheet: 'Rechnungen' }, new Map([['Rechnungen', ['#', 'Custom']]]))
   assert.deepEqual(suggestSources(current, found, {}, false), current)
   assert.deepEqual(matchTabs(['Cashflow'], { ...current, invoiceSheet: 'Custom' }, { invoiceSheet: 'Custom' }), {})
+})
+
+test('Projekte maps number, name, total and a custom skip column independently of customer and invoice fields', () => {
+  const tabs = matchTabs(['Projekte', 'Kontakte', 'Cashflow'], defaultSources, {})
+  const found = matchColumns(tabs, new Map([
+    ['Projekte', ['P#', '', 'Projektname', 'Total', '', 'Abschlussdatum']],
+    ['Kontakte', contacts], ['Cashflow', ['R#']],
+  ]))
+  const sources = validateSources(suggestSources(defaultSources, found, {}, true))
+  assert.equal(sources.projectSheet, 'Projekte')
+  assert.equal(sources.projectNumberColumn, 'A')
+  assert.equal(sources.projectNameColumn, 'C')
+  assert.equal(sources.projectTotalColumn, 'D')
+  assert.equal(sources.projectExcludeColumn, 'F')
+  assert.equal(sources.invoiceColumn, 'A')
+  assert.equal(sources.customerNumberColumn, 'A')
+  const changed = suggestSources(sources, found, { projectExcludeColumn: 'Z' }, false)
+  assert.equal(changed.projectExcludeColumn, 'Z')
+  assert.deepEqual(matchTabs(['Projekte'], defaultSources, { projectSheet: '' }), {})
 })

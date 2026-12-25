@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { example, sender } from '../src/demo.ts'
-import { amount, blankItem, filename, hundredths, totals, validate } from '../src/invoice.ts'
+import { amount, blankItem, filename, hundredths, projectFields, totals, validate } from '../src/invoice.ts'
 import { layout } from '../src/layout.ts'
 
 const invoice = { ...example(), number: 389, sender, demo: false, date: '2026-11-28' }
@@ -67,4 +67,33 @@ test('page breaks repeat the heading and footer and never print totals twice', (
   assert.equal(values.filter(s => s === 'Netto').length, 1)
   assert.equal(values.filter(s => s.startsWith('Zeile ')).length, 28)
   assert.ok(!values.includes('MUSTER'))
+})
+
+test('a project sets description and net unit price together and leaves tax, quantity and unit editable', () => {
+  const project = { name: 'Website', number: 'P-002', total: 123456 }
+  const line = { ...blankItem(), quantity: '2', unit: 'Stück', vat: 7, ...projectFields(project) }
+  assert.equal(line.description, 'Website (P-002)')
+  assert.equal(line.price, '1234,56')
+  assert.equal(totals([line]).net, 246912)
+  assert.equal(totals([line]).gross, 264196)
+  assert.equal(line.unit, 'Stück')
+  assert.equal(projectFields({ ...project, total: 0 }).price, '0,00')
+  const missing = { ...line, ...projectFields({ ...project, total: null, number: '' }) }
+  assert.equal(missing.description, 'Website')
+  assert.equal(missing.price, '')
+  assert.ok(totals([missing]).error)
+})
+
+test('the preview and PDF share sheet text with paragraph breaks, including long notes across pages', () => {
+  const render = (invoiceText: string) => layout({ ...invoice, sender: { ...sender, invoiceText } }, (s, size) => s.length * size / 2)
+  const texts = render('Hinweis A\r\n\r\nHinweis B').pages.flat().filter(op => op.kind === 'text' && op.value.startsWith('Hinweis'))
+  assert.deepEqual(texts.map(op => op.y - texts[0].y), [0, 26])
+  const note = Array.from({ length: 95 }, (_, i) => 'Zeilentest ' + i)
+  const { pages, error } = render(note.join('\n'))
+  assert.equal(error, '')
+  assert.ok(pages.length > 1)
+  const marks = pages.flat().filter(op => op.kind === 'text').filter(op => op.value.startsWith('Zeilentest'))
+  assert.deepEqual(marks.map(mark => mark.value), note)
+  assert.ok(marks.every(mark => mark.y < 774))
+  assert.equal(render('').pages.length, 1)
 })

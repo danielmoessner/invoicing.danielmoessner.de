@@ -81,7 +81,7 @@ Pick an existing customer, specify the dates, and add services with net unit pri
 
 ## Choose data sources
 
-Detection reads the selected workbook's tab names and then row 1 of matching tabs. It recognizes **Kunden** or **Kontakte** for customers and **Rechnungen** or **Cashflow** for invoices. A standalone `#` means **Kundennummer**. `R#` means **Rechnungsnummer** in whichever column contains it. Matching ignores capitalization, spacing and common separators. See the [German and English synonyms](src/sources.ts).
+Detection reads the selected workbook's tab names and then row 1 of matching tabs. It recognizes **Kunden** or **Kontakte** for customers, **Rechnungen** or **Cashflow** for invoices and **Projekte** or **Projects** for projects. A standalone `#` means **Kundennummer** on the customer tab and **Projektnummer** on the project tab. `R#` means **Rechnungsnummer**. Matching ignores capitalization, spacing and common separators. See the [German and English synonyms](src/sources.ts).
 
 Gold outlines mark suggestions. All fields remain editable. If more than one heading matches a field, enter its letter yourself. Custom tab names also work. Enter the exact tab name and run **Spalten erkennen** again. Your manual edits in the open form take priority. Detection makes no writes to the workbook.
 
@@ -97,20 +97,33 @@ While connected, use **Datenquellen → Spalten erkennen** after moving columns.
 | Kunden | Kundennummer (optional) | F | `customerNumberColumn` |
 | Rechnungen | Rechnungsnummer | A | `invoiceColumn` |
 | Rechnungen | Vorgangs-ID (optional) | Empty | `receiptColumn` |
+| Projekte | Projektname | Empty | `projectNameColumn` |
+| Projekte | Projektnummer | Empty | `projectNumberColumn` |
+| Projekte | Gesamtbetrag | Empty | `projectTotalColumn` |
+| Projekte | Ausblenden, wenn befüllt | Empty | `projectExcludeColumn` |
 | Absenderdaten | Feld | A | `settingsKeyColumn` |
 | Absenderdaten | Wert | B | `settingsValueColumn` |
 
 Invoicing remembers the most recent spreadsheet ID, tab names and column letters in this browser when you connect or apply a mapping. **Jetzt speichern** saves the form locally without opening the sheet. Reloading the same tab reopens that spreadsheet and fetches fresh data while the Google session is valid. **Verbindung trennen** returns to sign-in and keeps the mapping. To switch workbooks, choose **Trennen und gespeicherte Tabelle vergessen**. This clears the local mapping and leaves the Google file intact. A new hostname, including a move from localhost to HTTPS, needs a one-time setup.
 
-To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
+To prefill defaults for everyone, set the column letters in your local `public/config.json`. Use `customerSheet`, `invoiceSheet`, `projectSheet` and `settingsSheet` to prefill the tab names. **Anyone who can open the app can see these defaults.** Leave `spreadsheetId` empty if you only want the ID saved in the current browser.
 
 ## Workbook format
 
 - **Kunden** reads the selected columns. Format postal codes and customer numbers as plain text to keep leading zeros. Email values can be blank. Clear the customer number field if you have no such column.
 - **Rechnungen** inserts a full row directly below the header on each new invoice. The number goes into the selected column in row 2. All existing data rows shift down by one, including any customer rows on a shared tab. Customers and invoices can share a tab if they use different columns. Rows without a name are ignored by the customer list.
-- **Einstellungen** uses a separate tab with one setting per row. Enter the setting name in the **Feld** column and its content in the **Wert** column. For example, put `Zahlungsziel` and `10` on the same row.
+- **Projekte** is optional. Leave the tab name blank for free text only. To add suggestions, enter the tab name and run **Spalten erkennen**. Check all four columns and save. Only named projects with a blank cell in the **Ausblenden, wenn befüllt** column (such as **Abschlussdatum**) appear. The app never writes project data.
+- **Einstellungen** uses a separate tab with one setting per row. Enter the setting name in the **Feld** column and its content in the **Wert** column.
 
-Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank**, **IBAN**, **Kontoinhaber** and **Zahlungsziel** (whole days from 1 to 365). **Telefon**, **Website**, **BIC** and **Logo-URL** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
+Settings are **Name**, **Straße**, **PLZ**, **Ort**, **USt-ID**, **E-Mail**, **Bank** and **IBAN**. **Telefon**, **Website**, **BIC**, **Rechnungstext** and **Logo-URL** are optional. The template uses euros. Quantities and net prices take up to two decimals with a point or comma. Each line is rounded to cents before calculating tax by VAT rate.
+
+### Project suggestions
+
+Type a project name or number in **Leistung** and select a suggestion with the mouse or arrow keys and Enter. This fills the description with the name and number and the net unit price with the project total. Quantity, unit and VAT stay unchanged. For the entire project at the quoted total, use quantity 1. Both fields remain editable. Missing or invalid totals clear the price for manual entry. Use **Tabelle neu laden** to refresh suggestions.
+
+### Invoice text
+
+Use **Rechnungstext** as the key in **Einstellungen**. Put the complete text below the totals in one value cell, including payment instructions and any line breaks. The preview and PDF wrap the text across lines and pages. An empty or missing value leaves this section blank. Existing workbooks should add this row before issuing the next invoice. The app no longer composes the message from **Kontoinhaber** and **Zahlungsziel**.
 
 ### Invoice logo
 

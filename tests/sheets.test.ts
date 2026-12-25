@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultSources, sourceRanges, validateSources } from '../src/sources.ts'
-import { readCustomers, readLedger, readSender, readWorkbook, reserve, reservationBatch } from '../src/sheets.ts'
+import { readCustomers, readLedger, readProjects, readSender, readWorkbook, reserve, reservationBatch } from '../src/sheets.ts'
 
 const customers = [
   ['customer name', 'street', 'zipcode', 'city', 'email'],
@@ -9,8 +9,8 @@ const customers = [
 ]
 const settings = [
   ['Name', 'Beispiel GmbH'], ['Straße', 'Weg 4'], ['Ort', 'Leipzig'], ['PLZ', '04109'],
-  ['USt-ID', 'DE000000000'], ['Kontoinhaber', 'Beispiel'], ['E-Mail', 'test@example.org'],
-  ['IBAN', 'DE00'], ['Bank', 'Beispiel'], ['Zahlungsziel', '10'],
+  ['USt-ID', 'DE000000000'], ['Rechnungstext', 'Erste Zeile\n\nLetzte Zeile'], ['E-Mail', 'test@example.org'],
+  ['IBAN', 'DE00'], ['Bank', 'Beispiel'],
 ]
 
 test('support English and German column names, ZIP text and optional customer number', () => {
@@ -93,7 +93,7 @@ test('read only selected ranges and send only a number and receipt to the invoic
   })
   const book = await readWorkbook('selected', 'mock', { ...defaultSources, receiptColumn: 'B' })
   assert.equal(book.customers[0].zip, '04109')
-  assert.equal(book.sender.paymentDays, 10)
+  assert.equal(book.sender.invoiceText, 'Erste Zeile\n\nLetzte Zeile')
   await reserve('selected', 'mock', { number: book.next, target: book.target, request: 'receipt' }, book)
   assert.equal(mock.mock.callCount(), 2)
 })
@@ -346,4 +346,62 @@ test('other metadata and unrelated Sheets errors never trigger a delete or hide 
       assert.equal(writes.length, 1)
     })
   }
+})
+
+const projectSources = {
+  ...defaultSources, projectSheet: 'Projekte', projectNameColumn: 'B', projectNumberColumn: 'A',
+  projectTotalColumn: 'D', projectExcludeColumn: 'E',
+}
+
+test('project suggestions ignore any populated filter, skip empty names and preserve project numbers', () => {
+  const header = ['#', 'Projekt', 'Status', 'Total', 'Abschlussdatum']
+  const rows = [
+    header, ['0003', 'Redesign', 'Neu', '1.234,56 €', '  '], ['0004', 'Redesign', '', '150', '2026-01-01'],
+    ['0005', 'Anderes', '', '1,200.20', 'x'], ['0006', 'Leer', '', '0', '0'], [], ['0007', ' ', '', '150'],
+    ['0008', 'Webshop', '', '12,30'], ['0009', 'Test', '', 'EUR 0'], ['0010', 'Angebot', '', '#N/A'],
+    ['0011', 'Hosting', '', '1,200.20'], ['0012', 'Support', '', ''],
+  ]
+  assert.deepEqual(readProjects(rows, projectSources), [
+    { name: 'Redesign', number: '0003', total: 123456 },
+    { name: 'Webshop', number: '0008', total: 1230 },
+    { name: 'Test', number: '0009', total: 0 },
+    { name: 'Angebot', number: '0010', total: null },
+    { name: 'Hosting', number: '0011', total: 120020 },
+    { name: 'Support', number: '0012', total: null },
+  ])
+  assert.throws(() => readProjects([header.slice(0, 4)], projectSources), /Projekte.*E1/)
+  assert.throws(() => validateSources({ ...projectSources, projectExcludeColumn: 'D' }), /D/)
+  assert.throws(() => validateSources({ ...projectSources, projectExcludeColumn: '' }), /Ausblenden/)
+})
+
+test('custom project columns use numeric totals and a hidden nonempty filter still excludes the row', async t => {
+  const input = { ...projectSources, projectSheet: 'Jobs', projectTotalColumn: 'AA' }
+  const projects = sheet('Jobs', 9, [['P#', 'Titel'], ['007', 'Shop'], ['008', 'Grafik'], ['009', 'Ohne Betrag']])
+  const filter = sheet('', 0, [['Archiv'], [], ['']], 4).data[0]
+  Object.assign(filter.rowData[2].values[0], { effectiveValue: { numberValue: 0 } })
+  const price = sheet('', 0, [['Summe'], ['1.235 €'], ['42'], ['25%']], 26).data[0]
+  Object.assign(price.rowData[1].values[0], { effectiveValue: { numberValue: 1234.56 }, effectiveFormat: { numberFormat: { type: 'CURRENCY' } } })
+  Object.assign(price.rowData[3].values[0], { effectiveValue: { numberValue: .25 }, effectiveFormat: { numberFormat: { type: 'PERCENT' } } })
+  projects.data.push(price, filter)
+  const sheets = [projects, sheet('Kunden', 0, customers), sheet('Rechnungen', 1, [['R#']]), sheet('Einstellungen', 14, settings)]
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.method ?? 'GET', 'GET')
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'), [
+      "'Kunden'!A:F", "'Rechnungen'!A:A", "'Jobs'!A:B", "'Jobs'!E:E", "'Jobs'!AA:AA", "'Einstellungen'!A:B",
+    ])
+    return Response.json({ properties: { title: 'Test' }, sheets })
+  })
+  const book = await readWorkbook('selected', 'mock', input)
+  assert.equal(mock.mock.callCount(), 1)
+  assert.deepEqual(book.projects, [
+    { name: 'Shop', number: '007', total: 123456 },
+    { name: 'Ohne Betrag', number: '009', total: null },
+  ])
+})
+
+test('Rechnungstext is optional and reads multiline text from the mapped settings columns', () => {
+  const required = settings.filter(([key]) => key !== 'Rechnungstext')
+  assert.equal(readSender(required).invoiceText, '')
+  const swapped = settings.map(([key, value]) => ['', value, '', key])
+  assert.equal(readSender(swapped, { ...defaultSources, settingsKeyColumn: 'D', settingsValueColumn: 'B' }).invoiceText, 'Erste Zeile\n\nLetzte Zeile')
 })

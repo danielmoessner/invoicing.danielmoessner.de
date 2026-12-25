@@ -1,5 +1,5 @@
 import { logoUrl } from './logo.ts'
-import type { Customer, Sender } from './invoice.ts'
+import { hundredths, type Customer, type Project, type Sender } from './invoice.ts'
 import { columnIndex, defaultSources, matchColumns, matchTabs, optionalColumn, sourceGroups, sourceRanges, validateSources, type Sources } from './sources.ts'
 
 type Rows = string[][]
@@ -8,6 +8,7 @@ export type Workbook = {
   title: string
   sources: Sources
   customers: Customer[]
+  projects: Project[]
   sender: Sender
   target: LedgerTarget
   receipts: Map<number, Set<string>>
@@ -36,6 +37,29 @@ export function readCustomers([header = [], ...rows]: Rows, sources = defaultSou
   }))
 }
 
+function projectTotal(text: string) {
+  // Currency-formatted numeric cells are already normalized from their raw
+  // value. Also accept totals stored as text, such as "1.250,00 €".
+  const amount = text.trim().replace(/^(?:EUR|€)\s*|\s*(?:EUR|€)$/gi, '')
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(amount)) return hundredths(amount.replaceAll('.', ''))
+  if (/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(amount)) return hundredths(amount.replaceAll(',', ''))
+  return hundredths(amount)
+}
+
+export function readProjects([header = [], ...rows]: Rows, sources: Sources): Project[] {
+  const name = columnIndex(sources.projectNameColumn)
+  const number = columnIndex(sources.projectNumberColumn)
+  const total = columnIndex(sources.projectTotalColumn)
+  const exclude = columnIndex(sources.projectExcludeColumn)
+  for (const column of [sources.projectNameColumn, sources.projectNumberColumn, sources.projectTotalColumn, sources.projectExcludeColumn]) {
+    if (!header[columnIndex(column)])
+      throw new Error(`Im Blatt „${sources.projectSheet}“ fehlt die Überschrift in ${column}1.`)
+  }
+  return rows.filter(row => row[name]?.trim() && !row[exclude]?.trim()).map(row => ({
+    name: row[name].trim(), number: row[number]?.trim() ?? '', total: projectTotal(row[total] ?? ''),
+  }))
+}
+
 export function readSender(rows: Rows, sources = defaultSources): Sender {
   const keyColumn = columnIndex(sources.settingsKeyColumn)
   const valueColumn = columnIndex(sources.settingsValueColumn)
@@ -45,14 +69,11 @@ export function readSender(rows: Rows, sources = defaultSources): Sender {
     if (!value && !optional) throw new Error(`Im Blatt „${sources.settingsSheet}“ fehlt „${label}“.`)
     return value ?? ''
   }
-  const paymentDays = Number(get('Zahlungsziel'))
-  if (!Number.isInteger(paymentDays) || paymentDays < 1 || paymentDays > 365)
-    throw new Error('Zahlungsziel muss zwischen 1 und 365 Tagen liegen.')
   return {
     name: get('Name'), street: get('Straße'), zip: get('PLZ'), city: get('Ort'),
     email: get('E-Mail'), phone: get('Telefon', true), website: get('Website', true),
     taxId: get('USt-ID'), bank: get('Bank'), iban: get('IBAN'), bic: get('BIC', true),
-    accountHolder: get('Kontoinhaber'), paymentDays, logoUrl: logoUrl(get('Logo-URL', true)),
+    invoiceText: get('Rechnungstext', true), logoUrl: logoUrl(get('Logo-URL', true)),
   }
 }
 
@@ -163,6 +184,8 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
     sourceRanges(sources))
   const column = columnIndex(sources.invoiceColumn)
   const receiptColumn = sources.receiptColumn ? columnIndex(sources.receiptColumn) : null
+  const projectPrice = columnIndex(sources.projectTotalColumn)
+  const projectExclude = columnIndex(sources.projectExcludeColumn)
   // Google returns one grid per requested range. Reassemble only the mapped
   // columns by their absolute offsets, even when two groups share a tab.
   function sheet(title: string) {
@@ -176,6 +199,14 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
         const cells = rows[i] ??= []
         row.values?.forEach((cell, j) => {
           cells[start + j] = value(cell)
+          if (title === sources.projectSheet && i > 0) {
+            const number = cell.effectiveValue?.numberValue
+            if (start + j === projectPrice && number !== undefined) {
+              const format = cell.effectiveFormat?.numberFormat?.type
+              cells[start + j] = !format || format === 'NUMBER' || format === 'CURRENCY' ? number.toFixed(2) : ''
+            }
+            if (start + j === projectExclude && number !== undefined) cells[start + j] = String(number)
+          }
           if (title === sources.invoiceSheet && start + j === column && i > 0) invoiceCells.set(i, cell)
         })
       })
@@ -195,6 +226,7 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
   return {
     title: book.properties.title, sources,
     customers: readCustomers(customers.rows, sources),
+    projects: sources.projectSheet ? readProjects(sheet(sources.projectSheet).rows, sources) : [],
     sender: readSender(sheet(sources.settingsSheet).rows, sources),
     target: { sheetId: invoices.sheetId, column, receiptColumn },
     ...readLedger(ledgerRows, sources),

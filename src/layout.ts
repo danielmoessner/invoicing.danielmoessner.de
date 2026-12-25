@@ -125,14 +125,11 @@ export function layout(invoice: Invoice, measure: Measure) {
     y += 29
   }
 
-  const days = sender.paymentDays === 1 ? 'innerhalb eines Tages' : `innerhalb der nächsten ${sender.paymentDays} Tage`
-  const note = [
-    ...wrap(`Bitte überweisen Sie den Betrag ${days} auf das unten genannte Konto.`, 472, measure),
-    ...wrap(`Bitte geben Sie bei der Überweisung als Empfänger ${sender.accountHolder} an.`, 472, measure),
-    '', 'Vielen Dank für Ihren Auftrag!',
-  ]
+  const note = sender.invoiceText ? wrap(sender.invoiceText, 472, measure) : []
   y += 21
-  if (y + 73 + bill.taxes.length * 23 + note.length * 13 > 750) y = nextPage(false)
+  // Keep the summary with a short note. Long notes can continue on a new page.
+  const keepLines = note.length > 30 ? 3 : note.length
+  if (y + 70 + bill.taxes.length * 23 + keepLines * 13 > 750) y = nextPage(false)
   function summary(label: string, cents: number, bold: boolean) {
     text(label, 440, y, 11.25, bold, 140, true)
     text('€ ' + amount(cents), 536, y, 11.25, bold, 90, true)
@@ -142,7 +139,12 @@ export function layout(invoice: Invoice, measure: Measure) {
   for (const { rate, tax } of bill.taxes) summary(`zzgl. ${rate}% USt.`, tax, false)
   y += 11
   summary('Gesamt', bill.gross, true)
-  note.forEach((value, i) => text(value, 60, y + 26 + 13 * i))
+  y += 26
+  for (const line of note) {
+    if (y > 750) y = nextPage(false)
+    text(line, 60, y)
+    y += 13
+  }
 
   pages.forEach((p, index) => {
     page = p

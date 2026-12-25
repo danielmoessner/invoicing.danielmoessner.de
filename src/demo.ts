@@ -10,7 +10,7 @@ export const sender: Sender = {
   name: 'Max Mustermann', street: 'Beispielstraße 12', zip: '80331', city: 'München',
   phone: '089 000000', email: 'kontakt@webdesign.example', website: 'www.webdesign.example',
   taxId: 'DE000000000', bank: 'Musterbank', iban: 'DE00 0000 0000 0000 0000 00',
-  bic: 'MUSTERXX', accountHolder: 'Max Mustermann', paymentDays: 10,
+  bic: 'MUSTERXX', invoiceText: '',
 }
 
 export function example() {

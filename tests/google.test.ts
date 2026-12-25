@@ -259,3 +259,14 @@ test('use the configured column letters and never put Google credentials into th
   })
   assert.deepEqual(sources, { ...defaultSources, nameColumn: 'Y', customerNumberColumn: '', settingsValueColumn: 'F', receiptColumn: 'Q' })
 })
+
+test('mappings predating projects still load, and configured projects survive a reload', t => {
+  const persistent = storage(t, 'localStorage')
+  const old = Object.fromEntries(Object.entries(defaultSources).filter(([key]) => !key.startsWith('project')))
+  persistent.set('faktura.sources.v1', JSON.stringify({ id: 'existing', sources: old }))
+  assert.deepEqual(loadSources()?.sources, defaultSources)
+  const configured = { ...defaultSources, projectSheet: 'Projekte', projectNameColumn: 'B',
+    projectNumberColumn: 'A', projectTotalColumn: 'K', projectExcludeColumn: 'AA' }
+  saveSources('existing', configured)
+  assert.deepEqual(loadSources()?.sources, configured)
+})

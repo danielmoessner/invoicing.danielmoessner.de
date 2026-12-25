@@ -19,8 +19,7 @@ export type Sender = {
   bank: string
   iban: string
   bic: string
-  accountHolder: string
-  paymentDays: number
+  invoiceText: string
   logoUrl?: string
 }
 
@@ -30,6 +29,15 @@ export type Item = {
   unit: string
   price: string
   vat: number
+}
+
+export type Project = { name: string, number: string, total: number | null }
+
+export function projectFields({ name, number, total }: Project): Pick<Item, 'description' | 'price'> {
+  return {
+    description: number ? `${name} (${number})` : name,
+    price: total === null ? '' : (total / 100).toFixed(2).replace('.', ','),
+  }
 }
 
 export type Draft = {

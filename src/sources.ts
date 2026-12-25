@@ -11,6 +11,13 @@ export const sourceGroups = [
     fields: [['invoiceColumn', 'Rechnungsnummer'], ['receiptColumn', 'Vorgangs-ID']],
   },
   {
+    label: 'Projekte', sheet: 'projectSheet',
+    fields: [
+      ['projectNameColumn', 'Projektname'], ['projectNumberColumn', 'Projektnummer'],
+      ['projectTotalColumn', 'Gesamtbetrag'], ['projectExcludeColumn', 'Ausblenden, wenn befüllt'],
+    ],
+  },
+  {
     label: 'Absenderdaten', sheet: 'settingsSheet',
     fields: [['settingsKeyColumn', 'Feld'], ['settingsValueColumn', 'Wert']],
   },
@@ -25,6 +32,7 @@ export const defaultSources: Sources = {
   customerSheet: 'Kunden', nameColumn: 'A', streetColumn: 'B', zipColumn: 'C',
   cityColumn: 'D', emailColumn: 'E', customerNumberColumn: 'F',
   invoiceSheet: 'Rechnungen', invoiceColumn: 'A', receiptColumn: '',
+  projectSheet: '', projectNameColumn: '', projectNumberColumn: '', projectTotalColumn: '', projectExcludeColumn: '',
   settingsSheet: 'Einstellungen', settingsKeyColumn: 'A', settingsValueColumn: 'B',
 }
 
@@ -32,6 +40,7 @@ export const defaultSources: Sources = {
 const aliases: Record<keyof Sources, string[]> = {
   customerSheet: ['Kunden', 'Kontakte', 'Kundenliste', 'Customers', 'Contacts'],
   invoiceSheet: ['Rechnungen', 'Cashflow', 'Rechnungsnummern', 'Invoices', 'Ledger'],
+  projectSheet: ['Projekte', 'Projektliste', 'Projects'],
   settingsSheet: ['Einstellungen', 'Absenderdaten', 'Konfiguration', 'Settings'],
   nameColumn: ['Name', 'Kundenname', 'Kontaktname', 'Firma', 'Customer name', 'Company name'],
   streetColumn: ['Straße', 'Str.', 'Straße und Hausnummer', 'Straße Hausnr.', 'Anschrift', 'Adresse', 'Street', 'Address'],
@@ -41,6 +50,10 @@ const aliases: Record<keyof Sources, string[]> = {
   customerNumberColumn: ['#', 'Kundennummer', 'Kunden-Nr.', 'Kunden-ID', 'Kunden#', 'Kd-Nr.', 'K#', 'Kontakt-ID', 'Customer number', 'Customer ID'],
   invoiceColumn: ['R#', 'R-Nr.', 'Re-Nr.', 'Rechnungsnummer', 'Rechnungs-Nr.', 'Rechnung Nr.', 'Rechnung #', 'Invoice number', 'Invoice no.', 'Invoice #'],
   receiptColumn: ['Vorgangs-ID', 'Invoicing-ID', 'Request ID'],
+  projectNameColumn: ['Projektname', 'Projekt', 'Name', 'Projekttitel', 'Bezeichnung', 'Project name', 'Project'],
+  projectNumberColumn: ['P#', '#', 'P-Nr.', 'Projekt-Nr.', 'Projektnummer', 'Projekt-ID', 'Projekt #', 'Project number', 'Project ID', 'Project #'],
+  projectTotalColumn: ['Total', 'Gesamt', 'Gesamtbetrag', 'Summe', 'Betrag', 'Gesamtpreis', 'Gesamtsumme', 'Projektwert', 'Auftragswert', 'Gesamt netto', 'Project total'],
+  projectExcludeColumn: ['Abschlussdatum', 'Abgeschlossen am', 'Abschluss', 'Enddatum', 'Fertiggestellt am', 'Completion date', 'Completed at', 'End date', 'Closed at'],
   settingsKeyColumn: ['Feld', 'Schlüssel', 'Einstellung', 'Key', 'Field'],
   settingsValueColumn: ['Wert', 'Value'],
 }
@@ -59,6 +72,7 @@ export function matchTabs(titles: string[], current: Sources, edits: Partial<Sou
   const tabs: Partial<Record<Tab, string>> = {}
   for (const { sheet } of sourceGroups) {
     // Explicit tab names also allow custom names and shared customer/invoice tabs.
+    if (edits[sheet] === '') continue
     const named = current[sheet].trim()
     const exact = titles.find(title => title === named)
     if (exact) tabs[sheet] = exact
@@ -116,11 +130,13 @@ export function validateSources(input: Sources): Sources {
   const sources = { ...defaultSources }
   const assigned = new Map<string, string>()
   for (const { label, sheet, fields } of sourceGroups) {
+    // Older saved mappings have no project fields. An empty tab disables suggestions.
+    if (sheet === 'projectSheet' && !input.projectSheet?.trim()) continue
     const title = input[sheet].trim()
     if (!title) throw new Error(`Bitte das Tabellenblatt für „${label}“ eintragen.`)
     sources[sheet] = title
     for (const [key, name] of fields) {
-      const letter = input[key].trim().toUpperCase()
+      const letter = input[key]?.trim().toUpperCase() ?? ''
       sources[key] = letter
       if (!letter && optionalColumn(key)) continue
       if (!/^[A-Z]{1,3}$/.test(letter))
@@ -132,7 +148,7 @@ export function validateSources(input: Sources): Sources {
       assigned.set(address, name)
     }
   }
-  if (sources.settingsSheet === sources.customerSheet || sources.settingsSheet === sources.invoiceSheet)
+  if ([sources.customerSheet, sources.invoiceSheet, sources.projectSheet].includes(sources.settingsSheet))
     throw new Error('Die Absenderdaten benötigen ein eigenes Tabellenblatt.')
   return sources
 }
@@ -142,6 +158,7 @@ export function sourceRanges(sources: Sources) {
   const tabs = new Map<string, string[]>()
   for (const { sheet, fields } of sourceGroups) {
     const title = sources[sheet]
+    if (!title) continue
     const columns = tabs.get(title) ?? []
     for (const [key] of fields) if (sources[key]) columns.push(sources[key])
     tabs.set(title, columns)

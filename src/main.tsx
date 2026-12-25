@@ -54,19 +54,25 @@ function SourceFields({ sources, found, change }: {
     const detected = found?.[key] === sources[key]
     return <input class={detected ? 'control detected' : 'control'} required={required}
       aria-label={label} title={detected ? 'Automatisch erkannt' : undefined} autoComplete="off" spellcheck={false}
-      placeholder={column ? '–' : 'Blattname'} value={sources[key]}
+      placeholder={column ? '–' : key === 'projectSheet' ? 'z. B. Projekte' : 'Blattname'} value={sources[key]}
       onInput={e => change(key, column ? e.currentTarget.value.toUpperCase() : e.currentTarget.value)}/>
   }
   return <div class="sources">
     <div class="source-heading"><span>Datenbereich</span><span>Tabellenblatt</span></div>
     {sourceGroups.map(({ label, sheet, fields }) => <fieldset key={sheet} aria-label={label}>
-      <label class="sheet-row">{label}{field(sheet, label + ' – Tabellenblatt')}</label>
-      <div class="columns">
+      <label class="sheet-row">
+        <span>{label}{sheet === 'projectSheet' && <small> optional</small>}</span>
+        {field(sheet, label + ' – Tabellenblatt', sheet !== 'projectSheet')}
+      </label>
+      {sheet === 'projectSheet' && <p class="project-help">{sources.projectSheet.trim()
+        ? 'Nur Zeilen mit leerer Filterspalte (z. B. Abschlussdatum) erscheinen unter Leistung. Der Gesamtbetrag ist der Netto-Einzelpreis.'
+        : 'Trage ein Blatt ein, um offene Projekte unter Leistung vorzuschlagen.'}</p>}
+      {(sheet !== 'projectSheet' || sources.projectSheet.trim()) && <div class="columns">
         {fields.map(([key, name]) => <label key={key}>
           <span>{name}{optionalColumn(key) && <small> optional</small>}</span>
           {field(key, label + ' – ' + name, !optionalColumn(key), true)}
         </label>)}
-      </div>
+      </div>}
     </fieldset>)}
   </div>
 }
@@ -381,7 +387,7 @@ function App() {
         <div class="content">
           <div class="title"><h1>Neue Rechnung</h1><span>#{invoiceNumber(invoice.number)}</span></div>
           <fieldset disabled={busy || !!pending}>
-            <Editor draft={draft} customers={book.customers}
+            <Editor draft={draft} customers={book.customers} projects={book.projects}
               change={patch => { setError(''); setDraft({ ...draft, ...patch }) }}/>
           </fieldset>
           <div class="actions">
@@ -438,7 +444,7 @@ function App() {
             </button>
           </div>
           <SourceFields sources={sources} found={scan?.found} change={(key, value) => {
-            if (value || key === 'customerNumberColumn' || key === 'receiptColumn') edits.current[key] = value
+            if (value || key === 'customerNumberColumn' || key === 'receiptColumn' || key === 'projectSheet') edits.current[key] = value
             else delete edits.current[key]
             setSources({ ...sources, [key]: value })
             setConnectError('')
