@@ -9,6 +9,7 @@ export type Workbook = {
   sources: Sources
   customers: Customer[]
   projects: Project[]
+  projectNotes: Map<number, string>
   sender: Sender
   target: LedgerTarget
   receipts: Map<number, Set<string>>
@@ -130,6 +131,12 @@ type Sheet = {
 const receiptPrefix = 'Invoicing: '
 const receiptPrefixes = [receiptPrefix, 'Faktura: ']
 
+function cellNote(request: string, existing?: string) {
+  const receipt = receiptPrefix + request
+  if (!existing) return receipt
+  return existing.split('\n').includes(receipt) ? existing : existing + '\n' + receipt
+}
+
 function value(cell?: Cell) {
   return cell?.formattedValue?.trim() ?? ''
 }
@@ -222,6 +229,7 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
   const receiptColumn = sources.receiptColumn ? columnIndex(sources.receiptColumn) : null
   const projectPrice = columnIndex(sources.projectTotalColumn)
   const projectExclude = columnIndex(sources.projectExcludeColumn)
+  const projectNotes = new Map<number, string>()
   // Google returns one grid per requested range. Reassemble only the mapped
   // columns by their absolute offsets, even when two groups share a tab.
   function sheet(title: string) {
@@ -242,6 +250,7 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
               cells[start + j] = !format || format === 'NUMBER' || format === 'CURRENCY' ? number.toFixed(2) : ''
             }
             if (start + j === projectExclude) {
+              if (cell.note) projectNotes.set(i, cell.note)
               const stored = number ?? cell.effectiveValue?.boolValue ?? cell.userEnteredValue?.formulaValue
               if (stored !== undefined) cells[start + j] = String(stored)
             }
@@ -267,6 +276,7 @@ export async function readWorkbook(id: string, token: string, input = defaultSou
     title: book.properties.title, sources,
     customers: readCustomers(customers.rows, sources),
     projects: projects ? readProjects(projects.rows, sources, projects.sheetId) : [],
+    projectNotes,
     sender: readSender(sheet(sources.settingsSheet).rows, sources),
     target: { sheetId: invoices.sheetId, column, receiptColumn },
     ...readLedger(ledgerRows, sources),
@@ -286,17 +296,18 @@ export function projectTargets(book: Workbook, completion?: Completion) {
   return targets
 }
 
-function projectWrites(book: Workbook, completion?: Completion) {
+function projectWrites(book: Workbook, { completion, request }: Reservation) {
   if (!completion) return []
   // Sheets dates are whole days since 1899-12-30. Parse the ISO date in UTC.
   const serial = (Date.parse(completion.date) - Date.UTC(1899, 11, 30)) / 86400000
   if (!Number.isInteger(serial)) return undefined
   return projectTargets(book, completion)?.map(start => ({
     updateCells: {
-      start, fields: 'userEnteredValue,userEnteredFormat.numberFormat',
+      start, fields: 'userEnteredValue,userEnteredFormat.numberFormat,note',
       rows: [{ values: [{
         userEnteredValue: { numberValue: serial },
         userEnteredFormat: { numberFormat: { type: 'DATE', pattern: 'dd.mm.yyyy' } },
+        note: cellNote(request, book.projectNotes.get(start.rowIndex)),
       }] }],
     },
   }))
@@ -310,11 +321,11 @@ export function reservationBatch({ number, request, target }: Reservation) {
   const { sheetId, column, receiptColumn } = target
   const rowIndex = 1 // Zero-based. Leave the header in row 1.
   const range = { sheetId, dimension: 'ROWS', startIndex: rowIndex, endIndex: rowIndex + 1 }
-  function writeCell(columnIndex: number, userEnteredValue: { numberValue: number } | { stringValue: string }, note?: string) {
+  function writeCell(columnIndex: number, userEnteredValue: { numberValue: number } | { stringValue: string }) {
     return { updateCells: {
       start: { sheetId, rowIndex, columnIndex },
-      fields: note ? 'userEnteredValue,note' : 'userEnteredValue',
-      rows: [{ values: [{ userEnteredValue, note }] }],
+      fields: 'userEnteredValue,note',
+      rows: [{ values: [{ userEnteredValue, note: cellNote(request) }] }],
     } }
   }
   // Insert first so deleting this row also deletes the lock. A short UUID
@@ -325,7 +336,7 @@ export function reservationBatch({ number, request, target }: Reservation) {
       metadataId: lockId(number), metadataKey: 'nr.' + column, metadataValue: request.slice(-12),
       location: { dimensionRange: range }, visibility: 'PROJECT',
     } } },
-    writeCell(column, { numberValue: number }, receiptColumn === null ? receiptPrefix + request : undefined),
+    writeCell(column, { numberValue: number }),
     ...(receiptColumn === null ? [] : [writeCell(receiptColumn, { stringValue: request })]),
   ] as const }
 }
@@ -369,7 +380,7 @@ async function writeBatch(url: string, token: string, requests: readonly object[
 export async function reserve(id: string, token: string, reservation: Reservation, live: Workbook): Promise<Workbook | undefined> {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`
   const { requests } = reservationBatch(reservation)
-  const dates = projectWrites(live, reservation.completion)
+  const dates = projectWrites(live, reservation)
   if (!dates) return live
   try {
     // Write dates before inserting row 2 in case projects and invoices share a tab.
@@ -384,7 +395,7 @@ export async function reserve(id: string, token: string, reservation: Reservatio
     if (latest.next !== reservation.number || JSON.stringify(latest.target) !== JSON.stringify(reservation.target) ||
         JSON.stringify(latest.sender) !== JSON.stringify(live.sender) ||
         JSON.stringify(latest.customers) !== JSON.stringify(live.customers)) return latest
-    const retryDates = projectWrites(latest, reservation.completion)
+    const retryDates = projectWrites(latest, reservation)
     if (!retryDates) return latest
     // Remove only the observed generation. If another tab already replaced
     // it, the unique ID still conflicts and Sheets rolls back the entire batch.

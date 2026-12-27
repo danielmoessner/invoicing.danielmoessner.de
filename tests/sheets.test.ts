@@ -82,10 +82,10 @@ test('read only selected ranges and send only a number and receipt to the invoic
       })
       const writes = body.requests.slice(2).map((r: { updateCells: object }) => r.updateCells)
       assert.deepEqual(writes, [
-        { start: { sheetId: 42, rowIndex: 1, columnIndex: 0 }, fields: 'userEnteredValue',
-          rows: [{ values: [{ userEnteredValue: { numberValue: 389 } }] }] },
-        { start: { sheetId: 42, rowIndex: 1, columnIndex: 1 }, fields: 'userEnteredValue',
-          rows: [{ values: [{ userEnteredValue: { stringValue: 'receipt' } }] }] },
+        { start: { sheetId: 42, rowIndex: 1, columnIndex: 0 }, fields: 'userEnteredValue,note',
+          rows: [{ values: [{ userEnteredValue: { numberValue: 389 }, note: 'Invoicing: receipt' }] }] },
+        { start: { sheetId: 42, rowIndex: 1, columnIndex: 1 }, fields: 'userEnteredValue,note',
+          rows: [{ values: [{ userEnteredValue: { stringValue: 'receipt' }, note: 'Invoicing: receipt' }] }] },
       ])
       return Response.json({})
     }
@@ -386,16 +386,39 @@ test('a linked invoice uses the latest project row and writes a real invoice dat
     assert.equal(requests.length, 4)
     assert.deepEqual(requests[0].updateCells, {
       start: { sheetId: 8, rowIndex: 4, columnIndex: 4 },
-      fields: 'userEnteredValue,userEnteredFormat.numberFormat',
-      rows: [{ values: [{ userEnteredValue: { numberValue: 46354 },
+      fields: 'userEnteredValue,userEnteredFormat.numberFormat,note',
+      rows: [{ values: [{ userEnteredValue: { numberValue: 46354 }, note: 'Invoicing: mine',
         userEnteredFormat: { numberFormat: { type: 'DATE', pattern: 'dd.mm.yyyy' } } }] }],
     })
     assert.equal(requests[1].insertDimension.range.sheetId, 42)
     assert.equal(requests[3].updateCells.rows[0].values[0].userEnteredValue.numberValue, 389)
+    assert.equal(requests[3].updateCells.rows[0].values[0].note, 'Invoicing: mine')
     return Response.json({})
   })
   const live = await readWorkbook('selected', 'mock', mappedProjects)
   assert.equal(await reserve('selected', 'mock', { ...attempt, target: live.target, completion }, live), undefined)
+  assert.equal(mock.mock.callCount(), 2)
+})
+
+test('each selected project keeps its own note and gets the same receipt as the invoice exactly once', async t => {
+  const data = projectBook([projectHeader, shop, otherShop])
+  const rows = data.sheets[2].data[0].rowData
+  Object.assign(rows[1].values[4], { note: 'Rückfrage\nNoch offen' })
+  Object.assign(rows[2].values[4], { note: 'Bestehende Notiz\nInvoicing: mine' })
+  const mock = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    if (init.method !== 'POST') return Response.json(data)
+    const { requests } = JSON.parse(String(init.body))
+    assert.equal(requests.length, 5)
+    assert.equal(requests[0].updateCells.start.rowIndex, 2)
+    assert.equal(requests[0].updateCells.rows[0].values[0].note, 'Bestehende Notiz\nInvoicing: mine')
+    assert.equal(requests[1].updateCells.start.rowIndex, 1)
+    assert.equal(requests[1].updateCells.rows[0].values[0].note, 'Rückfrage\nNoch offen\nInvoicing: mine')
+    assert.equal(requests[4].updateCells.rows[0].values[0].note, 'Invoicing: mine')
+    return Response.json({})
+  })
+  const live = await readWorkbook('selected', 'mock', mappedProjects)
+  const completion = selected(live.projects[1], live.projects[0], live.projects[1])
+  await reserve('selected', 'mock', { ...attempt, target: live.target, completion }, live)
   assert.equal(mock.mock.callCount(), 2)
 })
 
@@ -436,8 +459,11 @@ test('an invoice lock retry rechecks the project and uses the new row after sort
   const writes: ReturnType<typeof JSON.parse>[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url.includes('/developerMetadata/')) return Response.json(legacy)
-    if (init.method !== 'POST') return Response.json(projectBook(writes.length
-      ? [projectHeader, otherShop, shop] : [projectHeader, shop, otherShop]))
+    if (init.method !== 'POST') {
+      const data = projectBook(writes.length ? [projectHeader, otherShop, shop] : [projectHeader, shop, otherShop])
+      if (writes.length) Object.assign(data.sheets[2].data[0].rowData[2].values[4], { note: 'Aktuell' })
+      return Response.json(data)
+    }
     writes.push(JSON.parse(String(init.body)).requests)
     return Response.json({}, { status: writes.length === 1 ? 409 : 200 })
   })
@@ -447,6 +473,7 @@ test('an invoice lock retry rechecks the project and uses the new row after sort
   assert.equal(writes.length, 2)
   assert.equal(writes[0][0].updateCells.start.rowIndex, 1)
   assert.equal(writes[1][1].updateCells.start.rowIndex, 2)
+  assert.equal(writes[1][1].updateCells.rows[0].values[0].note, 'Aktuell\nInvoicing: mine')
 })
 
 test('project suggestions ignore any populated filter, skip empty names and preserve project numbers', () => {
